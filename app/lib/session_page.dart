@@ -14,6 +14,7 @@ import 'engine/engine_api.dart';
 import 'mac_permissions.dart';
 import 'window_control.dart';
 import 'virtual_mouse_cursor.dart';
+import 'floating_virtual_mouse.dart';
 import 'engine/settings_store.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -69,6 +70,7 @@ class _SessionPageState extends State<SessionPage> {
 
   // 触摸手势状态（手机端远控）。
   final Map<int, Offset> _touchPoints = <int, Offset>{};
+  final Map<int, Offset> _twoFingerStartPoints = <int, Offset>{};
   int? _singleTouchId;
   Offset? _singleTouchStart;
   Offset? _singleTouchLast;
@@ -78,11 +80,11 @@ class _SessionPageState extends State<SessionPage> {
   bool _twoFingerGesture = false;
   String _twoFingerMode = 'none'; // none / undecided / scroll / pinch / pan / three
   bool _singleTouchDragging = false;
-  bool _threeFingerHandled = false;
   Offset? _threeFingerStartCenter;
+  Offset? _threeFingerLastCenter;
+  double _threeFingerAccum = 0;
   Offset _twoFingerCenter = Offset.zero;
   double _twoFingerMoved = 0;
-  Offset _twoFingerScrollAccum = Offset.zero;
   DateTime? _lastTapTime;
   Offset? _lastTapLocal;
 
@@ -1900,7 +1902,19 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                   ),
                 ),
-              if (_isMobilePlatform) Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
+              if (_isMobilePlatform && !_trackpadMode) Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
+              if (_isMobilePlatform && _trackpadMode)
+                FloatingVirtualMouse(
+                  engine: e,
+                  watchOnly: widget.watchOnly,
+                  onCursorMove: (d) {
+                    final cur = _virtualCursor ?? Offset(rect.center.dx, rect.center.dy);
+                    setState(() => _virtualCursor = Offset(
+                      (cur.dx + d.dx).clamp(rect.left, rect.right),
+                      (cur.dy + d.dy).clamp(rect.top, rect.bottom),
+                    ));
+                  },
+                ),
             ],
           );
         }
@@ -1981,7 +1995,6 @@ class _SessionPageState extends State<SessionPage> {
       _singleTouchDragging = false;
       _twoFingerGesture = false;
       _twoFingerMode = 'none';
-      _threeFingerHandled = false;
       _threeFingerStartCenter = null;
       _longPressTimer?.cancel();
       _longPressTimer = Timer(const Duration(milliseconds: 550), () {
@@ -2002,13 +2015,14 @@ class _SessionPageState extends State<SessionPage> {
       _twoFingerGesture = true;
       _twoFingerMode = 'undecided';
       _twoFingerMoved = 0;
-      _twoFingerScrollAccum = Offset.zero;
+      _twoFingerStartPoints
+        ..clear()
+        ..addAll(_touchPoints);
       _twoFingerCenter = _touchCenter();
       _pinchStartDist = _twoFingerDistance();
       _pinchStartZoom = _zoom;
       _pinchStartPan = _pan;
       _pinchStartCenter = _twoFingerCenter;
-      _threeFingerHandled = false;
       _threeFingerStartCenter = null;
     } else if (_touchPoints.length == 3) {
       _longPressTimer?.cancel();
@@ -2016,8 +2030,9 @@ class _SessionPageState extends State<SessionPage> {
       _twoFingerGesture = true;
       _twoFingerMode = 'three';
       _twoFingerMoved = 999;
-      _threeFingerHandled = false;
       _threeFingerStartCenter = _touchCenter();
+      _threeFingerLastCenter = _threeFingerStartCenter;
+      _threeFingerAccum = 0;
     }
   }
 
@@ -2034,13 +2049,20 @@ class _SessionPageState extends State<SessionPage> {
     _touchPoints[ev.pointer] = ev.localPosition;
 
     if (_touchPoints.length >= 3) {
-      if (_twoFingerMode != 'three' || _threeFingerHandled) return;
+      // 原版 RustDesk 手机手势：三指上下滑 = 滚轮（与捏合缩放完全分开，不再冲突）。
       final center = _touchCenter();
-      final start = _threeFingerStartCenter ?? center;
-      final delta = center - start;
-      if (delta.distance > 46) {
-        _threeFingerHandled = true;
-        _handleThreeFingerSwipe(delta, e);
+      final last = _threeFingerLastCenter ?? center;
+      final delta = center - last;
+      _threeFingerLastCenter = center;
+      _threeFingerAccum += delta.dy;
+      const step = 14.0;
+      while (_threeFingerAccum >= step) {
+        _threeFingerAccum -= step;
+        e.sendMouseWheel(0, 1);
+      }
+      while (_threeFingerAccum <= -step) {
+        _threeFingerAccum += step;
+        e.sendMouseWheel(0, -1);
       }
       return;
     }
@@ -2053,43 +2075,12 @@ class _SessionPageState extends State<SessionPage> {
       final dist = _twoFingerDistance();
       final ratio = _pinchStartDist > 0 ? dist / _pinchStartDist : 1.0;
 
-      if (_twoFingerMode == 'undecided') {
-        if (_zoom > 1.01) {
-          _twoFingerMode = 'pan';
-        } else if ((ratio - 1.0).abs() > 0.16) {
-          // 只有明显张合才进入捏合缩放，避免双指上下滑动时轻微距离变化误触发缩放。
-          _twoFingerMode = 'pinch';
-        } else if ((center - _pinchStartCenter).distance > 8) {
-          // 双指平行滑动 → 远端滚轮（Mac 触控板 / Windows 滚轮）。
-          _twoFingerMode = 'scroll';
-        }
-      }
-
-      if (_twoFingerMode == 'pinch') {
-        final newZoom = (_pinchStartZoom * ratio).clamp(1.0, 5.0).toDouble();
-        setState(() {
-          _zoom = newZoom;
-          _pan = newZoom > 1.01 ? _pinchStartPan + (center - _pinchStartCenter) : Offset.zero;
-        });
-        return;
-      }
-      if (_twoFingerMode == 'pan') {
-        setState(() {
-          _pan = _pinchStartPan + (center - _pinchStartCenter);
-        });
-        return;
-      }
-      if (_twoFingerMode == 'scroll') {
-        _twoFingerScrollAccum += delta;
-        const threshold = 12.0;
-        final stepsX = (_twoFingerScrollAccum.dx / threshold).truncate();
-        final stepsY = (_twoFingerScrollAccum.dy / threshold).truncate();
-        if (stepsX != 0 || stepsY != 0) {
-          _twoFingerScrollAccum = Offset(_twoFingerScrollAccum.dx - stepsX * threshold, _twoFingerScrollAccum.dy - stepsY * threshold);
-          // 自然触屏方向：手指上滑 = 内容向上滚（滚轮向下为正）。
-          e.sendMouseWheel(-stepsX, -stepsY);
-        }
-      }
+      // 原版 RustDesk 手机端：双指 = 捏合缩放 + 平移查看画面；滚轮交给悬浮鼠标滚轮区/三指上下滑。
+      final newZoom = (_pinchStartZoom * ratio).clamp(1.0, 5.0).toDouble();
+      setState(() {
+        _zoom = newZoom;
+        _pan = newZoom > 1.01 ? _pinchStartPan + (center - _pinchStartCenter) : Offset.zero;
+      });
     } else if (_touchPoints.length == 1 && _singleTouchId == ev.pointer) {
       final start = _singleTouchStart ?? ev.localPosition;
       if (!_singleTouchMoved && (ev.localPosition - start).distance > 10) {
@@ -2174,9 +2165,10 @@ class _SessionPageState extends State<SessionPage> {
       }
       _twoFingerGesture = false;
       _twoFingerMode = 'none';
-      _twoFingerScrollAccum = Offset.zero;
-      _threeFingerHandled = false;
+      _twoFingerStartPoints.clear();
       _threeFingerStartCenter = null;
+      _threeFingerLastCenter = null;
+      _threeFingerAccum = 0;
       _singleTouchId = null;
       return;
     }
@@ -2227,46 +2219,11 @@ class _SessionPageState extends State<SessionPage> {
     _singleTouchLongPress = false;
     _twoFingerGesture = false;
     _twoFingerMode = 'none';
-    _twoFingerScrollAccum = Offset.zero;
-    _threeFingerHandled = false;
+    _twoFingerStartPoints.clear();
     _threeFingerStartCenter = null;
+    _threeFingerLastCenter = null;
+    _threeFingerAccum = 0;
     _handlePointerCancel(e);
-  }
-
-  void _handleThreeFingerSwipe(Offset delta, RustDeskEngineBase e) {
-    final platform = widget.engine.peerPlatform.toLowerCase();
-    final isMac = platform.contains('mac') || platform.contains('darwin') || platform.contains('osx');
-    final isWin = platform.contains('windows');
-    if (isMac) {
-      String? key;
-      if (delta.dy < -40) {
-        key = 'VK_UP'; // Mission Control
-      } else if (delta.dy > 40) {
-        key = 'VK_DOWN'; // App Exposé
-      } else if (delta.dx > 40) {
-        key = 'VK_LEFT'; // 上一个桌面
-      } else if (delta.dx < -40) {
-        key = 'VK_RIGHT'; // 下一个桌面
-      }
-      if (key != null) {
-        e.sendKey(key, down: true, press: true, ctrl: true);
-        e.sendKey(key, down: false, press: false, ctrl: true);
-      }
-    } else if (isWin) {
-      if (delta.dy > 40) {
-        // 三指下滑 → 显示桌面（Win+D）
-        e.sendKey('VK_D', down: true, press: true, command: true);
-        e.sendKey('VK_D', down: false, press: false, command: true);
-      } else if (delta.dy < -40) {
-        // 三指上滑 → 任务视图（Win+Tab）
-        e.sendKey('VK_TAB', down: true, press: true, command: true);
-        e.sendKey('VK_TAB', down: false, press: false, command: true);
-      } else if (delta.dx.abs() > 40) {
-        // 三指左右滑 → 切换窗口（Alt+Tab）
-        e.sendKey('VK_TAB', down: true, press: true, alt: true);
-        e.sendKey('VK_TAB', down: false, press: false, alt: true);
-      }
-    }
   }
 
   Future<void> _rawClick(String button, RustDeskEngineBase e) async {
