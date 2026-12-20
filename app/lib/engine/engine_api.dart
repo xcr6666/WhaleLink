@@ -59,6 +59,8 @@ abstract class RustDeskEngineBase extends ChangeNotifier implements RemoteEngine
   String get status;
   bool get connected;
   String get sessionStatus;
+  bool get connectionDirect;
+  String get connectionStreamType;
   String? get lastError;
   ui.Image? get frameImage;
   int get frameWidth;

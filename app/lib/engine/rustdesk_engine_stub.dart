@@ -24,6 +24,11 @@ class RustDeskEngineStub extends RustDeskEngineBase {
   bool connected = false;
   @override
   String sessionStatus = '';
+  /// 引擎上报的真实连接方式（connection_ready 事件）：direct=true 为直连/P2P，否则中继。
+  @override
+  bool connectionDirect = false;
+  @override
+  String connectionStreamType = '';
   @override
   String? lastError;
   @override

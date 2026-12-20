@@ -70,6 +70,11 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   bool connected = false;
   @override
   String sessionStatus = '';
+  /// 引擎上报的真实连接方式（connection_ready 事件）：direct=true 为直连/P2P，否则中继。
+  @override
+  bool connectionDirect = false;
+  @override
+  String connectionStreamType = '';
   @override
   String? lastError;
   @override
@@ -546,6 +551,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
     lastError = null;
     pendingPrompt = null;
     connected = false;
+    connectionDirect = false;
+    connectionStreamType = '';
     notifyListeners();
     try {
       final profileOptions = <String, String>{
@@ -730,6 +737,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
         status = '已连接';
         final secure = evt['secure'] == 'true';
         final direct = evt['direct'] == 'true';
+        connectionDirect = direct;
+        connectionStreamType = evt['stream_type']?.toString() ?? '';
         sessionStatus = '${secure ? '加密' : '未加密'} · ${direct ? '直连' : '中继'}';
         _log('connection_ready secure=$secure direct=$direct');
         if (_watchOnly) {

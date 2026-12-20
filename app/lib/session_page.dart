@@ -94,6 +94,7 @@ class _SessionPageState extends State<SessionPage> {
   int _fps = 0;
   bool _screenshotBusy = false;
   bool _clipboardEnabled = true;
+  bool _pinStatusInfo = false;
   String _selectedResolution = 'follow';
   int _sessionSeconds = 0;
   int _currentFps = 0;
@@ -1378,6 +1379,7 @@ class _SessionPageState extends State<SessionPage> {
         rows = [
           subHeader('安全'),
           row(icon: Icons.content_paste_rounded, title: '共享剪贴板', subtitle: '默认开启；同步本机与远端文本剪贴板', trailing: Switch(value: _clipboardEnabled, onChanged: (v) async { setState(() => _clipboardEnabled = v); await e.toggleSessionOption('disable-clipboard'); refresh(); })),
+          row(icon: Icons.push_pin_outlined, title: '常驻显示连接状态', subtitle: '开启后顶部状态信息一直显示，不随菜单隐藏（默认关闭）', trailing: Switch(value: _pinStatusInfo, onChanged: (v) { setState(() => _pinStatusInfo = v); refresh(); })),
           row(icon: Icons.visibility_outlined, title: widget.watchOnly ? '观看模式：只看不操作' : '当前为可操作模式'),
         ];
       } else if (page == 'tools') {
@@ -1846,7 +1848,9 @@ class _SessionPageState extends State<SessionPage> {
         }
         if (e.connected) {
           final cur = _virtualCursor ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
-                  final isLan = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
+                  final direct = widget.engine.connectionDirect;
+          final isIp = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
+          final connLabel = direct ? (isIp ? '局域网直连' : '直连（P2P）') : '服务器中继';
           return Stack(
             children: [
               Positioned.fill(child: base),
@@ -1868,7 +1872,7 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                   ),
                 ),
-              if (_barsVisible && !_fullscreen)
+              if (_pinStatusInfo || (_barsVisible && !_fullscreen))
                 Positioned(
                   top: 54,
                   left: 0,
@@ -1877,7 +1881,7 @@ class _SessionPageState extends State<SessionPage> {
                     child: _sessionInfoPill(
                       icon: Icons.circle,
                       iconColor: const Color(0xCC22C55E),
-                      text: '已连接 ${_fmtDuration(_sessionSeconds)} · 信号良好 · $_currentFps FPS · ${isLan ? '局域网直连' : '服务器连接'}',
+                      text: '已连接 ${_fmtDuration(_sessionSeconds)} · 信号良好 · $_currentFps FPS · $connLabel',
                     ),
                   ),
                 ),
