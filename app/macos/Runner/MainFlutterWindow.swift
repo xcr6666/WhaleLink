@@ -20,6 +20,26 @@ class MainFlutterWindow: NSWindow {
       name: "whalelink/permissions",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    let windowChannel = FlutterMethodChannel(
+      name: "whalelink/window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    windowChannel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "restoreWindowed" {
+        guard let window = self else { result(nil); return }
+        if window.styleMask.contains(.fullScreen) {
+          window.toggleFullScreen(nil)
+        }
+        if window.isZoomed {
+          window.zoom(nil)
+        }
+        window.setContentSize(NSSize(width: 960, height: 600))
+        window.center()
+        result(nil)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
     permissionsChannel.setMethodCallHandler { call, result in
       switch call.method {
       case "status":

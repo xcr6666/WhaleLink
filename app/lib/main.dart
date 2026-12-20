@@ -91,6 +91,11 @@ Future<void> launchSavedDeviceSession(
   state.quickKind = kind;
   state.quickWatchOnly = watchOnly;
   if (password.isNotEmpty) await state.rememberPassword(code, password);
+  var recentName = code;
+  for (final d in state.devices) {
+    if (d.code == code) { recentName = d.name; break; }
+  }
+  await state.addRecentConnection(code, name: recentName, kind: kind);
   final request = EngineConnectRequest(
     code: code,
     kind: kind,
@@ -486,7 +491,7 @@ class _MobileDevicesPage extends StatelessWidget {
   }
 }
 
-class _DesktopRecentPage extends StatelessWidget {
+class _DesktopRecentPage extends StatefulWidget {
   const _DesktopRecentPage({
     required this.state,
     required this.onGoConnect,
@@ -497,16 +502,63 @@ class _DesktopRecentPage extends StatelessWidget {
   final ValueChanged<RemoteDevice> onConnectDevice;
 
   @override
+  State<_DesktopRecentPage> createState() => _DesktopRecentPageState();
+}
+
+class _DesktopRecentPageState extends State<_DesktopRecentPage> {
+  AppState get state => widget.state;
+
+  String _fmtTime(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  Future<void> _open(Map<String, dynamic> entry) async {
+    final code = (entry['code'] ?? '').toString().trim();
+    if (code.isEmpty) return;
+    final kindName = (entry['kind'] ?? 'desktop').toString();
+    final kind = LaunchKind.values.firstWhere((k) => k.name == kindName, orElse: () => LaunchKind.desktop);
+    var pwd = state.passwordFor(code);
+    if (pwd.isEmpty) {
+      final controller = TextEditingController();
+      final result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('输入连接密码'),
+          content: TextField(
+            controller: controller,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '连接密码（可留空）'),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: const Text('连接')),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (result == null || !mounted) return;
+      pwd = result;
+    }
+    if (!mounted) return;
+    await launchSavedDeviceSession(context, state, code, kind, false, pwd);
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final devices = state.devices;
+    final entries = state.recentConnections;
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
       children: [
         const Text('最近', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: WLColors.textPrimary)),
         const SizedBox(height: 4),
-        const Text('最近保存的设备，点击即可连接', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: WLColors.textTertiary)),
+        const Text('最近连接过的设备（含单次连接），点击即可重新连接', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: WLColors.textTertiary)),
         const SizedBox(height: 18),
-        if (devices.isEmpty)
+        if (entries.isEmpty)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
@@ -524,7 +576,7 @@ class _DesktopRecentPage extends StatelessWidget {
                 SizedBox(
                   height: 38,
                   child: FilledButton(
-                    onPressed: onGoConnect,
+                    onPressed: widget.onGoConnect,
                     style: FilledButton.styleFrom(
                       backgroundColor: WLColors.blue,
                       foregroundColor: Colors.white,
@@ -539,10 +591,21 @@ class _DesktopRecentPage extends StatelessWidget {
             ),
           )
         else
-          ...devices.map(
-            (d) => GestureDetector(
+          ...entries.map((e) {
+            final code = (e['code'] ?? '').toString();
+            final name = (e['name'] ?? code).toString();
+            final kindName = (e['kind'] ?? 'desktop').toString();
+            final icon = kindName == 'file'
+                ? Icons.folder_outlined
+                : kindName == 'terminal'
+                    ? Icons.terminal_rounded
+                    : kindName == 'portForward'
+                        ? Icons.language_rounded
+                        : Icons.desktop_windows_rounded;
+            final time = int.tryParse((e['time'] ?? '').toString()) ?? 0;
+            return GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => onConnectDevice(d),
+              onTap: () => _open(e),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -556,25 +619,33 @@ class _DesktopRecentPage extends StatelessWidget {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(color: WLColors.blueTint, borderRadius: BorderRadius.circular(11)),
-                      child: const Icon(Icons.desktop_windows_rounded, size: 18, color: WLColors.blue),
+                      child: Icon(icon, size: 18, color: WLColors.blue),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(d.name, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: WLColors.textPrimary)),
+                          Text(name, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: WLColors.textPrimary)),
                           const SizedBox(height: 2),
-                          Text(d.code, style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: WLColors.textTertiary)),
+                          Text('$code${time > 0 ? ' · ${_fmtTime(time)}' : ''}', style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: WLColors.textTertiary)),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: '删除记录',
+                      onPressed: () async {
+                        await state.removeRecentConnection(code);
+                        if (mounted) setState(() {});
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18, color: WLColors.textTertiary),
                     ),
                     const Icon(Icons.chevron_right_rounded, size: 20, color: WLColors.textTertiary),
                   ],
                 ),
               ),
-            ),
-          ),
+            );
+          }),
       ],
     );
   }
@@ -1548,8 +1619,15 @@ class _HomePageState extends State<HomePage> {
                     hintText: '请输入远程设备代码 / 设备别名',
                     prefixIcon: const Icon(Icons.desktop_windows_outlined, size: 16, color: WLColors.textTertiary),
                     prefixIconConstraints: const BoxConstraints(minWidth: 38),
-                    suffixIcon: Icon(_codeController.text.isEmpty ? Icons.content_paste_rounded : Icons.cancel_rounded,
-                        size: 16, color: WLColors.textTertiary),
+                    suffixIcon: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _onCodeSuffixTap,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 10, left: 6, top: 10, bottom: 10),
+                        child: Icon(_codeController.text.isEmpty ? Icons.content_paste_rounded : Icons.cancel_rounded,
+                            size: 16, color: WLColors.textTertiary),
+                      ),
+                    ),
                     suffixIconConstraints: const BoxConstraints(minWidth: 36),
                     contentPadding: const EdgeInsets.symmetric(vertical: 10),
                   ),
@@ -1703,6 +1781,9 @@ class _HomePageState extends State<HomePage> {
   Future<void> _onCodeSuffixTap() async {
     if (_codeController.text.isNotEmpty) {
       _codeController.clear();
+      _passwordController.clear();
+      state.quickCode = '';
+      state.quickPassword = '';
       setState(() {});
       return;
     }
@@ -1764,6 +1845,11 @@ class _HomePageState extends State<HomePage> {
     if (password.isNotEmpty) {
       await state.rememberPassword(code, password);
     }
+    var recentName = code;
+    for (final d in state.devices) {
+      if (d.code == code) { recentName = d.name; break; }
+    }
+    await state.addRecentConnection(code, name: recentName, kind: state.quickKind);
     final request = EngineConnectRequest(
       code: code,
       kind: state.quickKind,

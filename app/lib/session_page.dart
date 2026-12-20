@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 
 import 'engine/engine_api.dart';
 import 'mac_permissions.dart';
+import 'window_control.dart';
 import 'models.dart';
 import 'theme.dart';
 
@@ -91,6 +92,10 @@ class _SessionPageState extends State<SessionPage> {
   String _quality = 'balanced';
   int _fps = 0;
   bool _screenshotBusy = false;
+  int _sessionSeconds = 0;
+  int _currentFps = 0;
+  int _frameCounter = 0;
+  Timer? _infoTimer;
   bool _barsVisible = true;
   Timer? _barsHideTimer;
   double _zoom = 1.0;
@@ -119,10 +124,19 @@ class _SessionPageState extends State<SessionPage> {
       _focusNode.requestFocus();
       if (widget.engine.connected) _scheduleBarsHide();
     });
+    _infoTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        if (widget.engine.connected) _sessionSeconds++;
+        _currentFps = _frameCounter;
+        _frameCounter = 0;
+      });
+    });
   }
 
   @override
   void dispose() {
+    if (!_isMobilePlatform) unawaited(WindowControl.restoreWindowed());
     if (_isMobilePlatform) {
       SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
@@ -138,6 +152,7 @@ class _SessionPageState extends State<SessionPage> {
     _mobileTextController.dispose();
     _longPressTimer?.cancel();
     _barsHideTimer?.cancel();
+    _infoTimer?.cancel();
     _terminalScrollController.dispose();
     _pfLocalController.dispose();
     _pfRemoteHostController.dispose();
@@ -190,8 +205,9 @@ class _SessionPageState extends State<SessionPage> {
 
   void _onEngineChanged() {
     if (!mounted) return;
-    setState(() {});
     final e = widget.engine;
+    if (e.connected) _frameCounter++;
+    setState(() {});
     if (e.connected) {
       if (_barsVisible && _barsHideTimer == null) _scheduleBarsHide();
     } else {
@@ -549,8 +565,16 @@ class _SessionPageState extends State<SessionPage> {
                     Positioned.fill(child: _remoteView(e)),
                     if (!_fullscreen && _barsVisible) Positioned(top: 0, left: 0, right: 0, child: _topBar(e)),
                     if (!_fullscreen && _barsVisible && _isMobilePlatform) Positioned(left: 0, right: 0, bottom: 0, child: _mobileBottomBar(e)),
-                    if (_fullscreen) Positioned(top: 8, right: 8, child: _floatingCircleButton(icon: Icons.fullscreen_exit_rounded, tooltip: '退出全屏', onTap: _toggleFullscreen)),
-                    if (!_fullscreen && !_barsVisible) Positioned(top: 8, right: 8, child: _floatingCircleButton(icon: Icons.tune_rounded, tooltip: '显示菜单', onTap: _toggleBars)),
+                    if (_fullscreen) Positioned(top: 8, right: 8, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      _floatingCircleButton(icon: Icons.link_off_rounded, tooltip: '退出连接', onTap: _disconnectAndPop),
+                      const SizedBox(width: 8),
+                      _floatingCircleButton(icon: Icons.fullscreen_exit_rounded, tooltip: '退出全屏', onTap: _toggleFullscreen),
+                    ])),
+                    if (!_fullscreen && !_barsVisible) Positioned(top: 8, right: 8, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      _floatingCircleButton(icon: Icons.link_off_rounded, tooltip: '退出连接', onTap: _disconnectAndPop),
+                      const SizedBox(width: 8),
+                      _floatingCircleButton(icon: Icons.tune_rounded, tooltip: '显示菜单', onTap: _toggleBars),
+                    ])),
                   ],
                 )
               : Column(
@@ -947,6 +971,9 @@ class _SessionPageState extends State<SessionPage> {
     }
     if (_isMobilePlatform) {
       await SystemChrome.setEnabledSystemUIMode(_fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    } else if (!_fullscreen) {
+      // 桌面端退出全屏时恢复普通窗口大小/退出原生全屏。
+      await WindowControl.restoreWindowed();
     }
   }
 
@@ -1018,9 +1045,9 @@ class _SessionPageState extends State<SessionPage> {
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: const Color(0xCC161A22),
+            color: const Color(0x66161A22),
             shape: BoxShape.circle,
-            border: Border.all(color: const Color(0x553A4252)),
+            border: Border.all(color: const Color(0x88FFFFFF)),
           ),
           child: Icon(icon, size: 19, color: Colors.white),
         ),
@@ -1228,6 +1255,34 @@ class _SessionPageState extends State<SessionPage> {
           },
         );
       },
+    );
+  }
+
+  String _fmtDuration(int sec) {
+    final h = sec ~/ 3600;
+    final m = (sec % 3600) ~/ 60;
+    final s = sec % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '${two(h)}:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  Widget _sessionInfoPill({required IconData icon, required String text, Color? iconColor}) {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0x88161A22),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: icon == Icons.circle ? 7 : 12, color: iconColor ?? Colors.white70),
+            const SizedBox(width: 4),
+            Text(text, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white70)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1568,12 +1623,14 @@ class _SessionPageState extends State<SessionPage> {
             ],
           );
         }
-        if (_isMobilePlatform && e.connected) {
+        if (e.connected) {
           final cur = _virtualCursor ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
+          final bottomPad = (_isMobilePlatform && _barsVisible && !_fullscreen) ? 78.0 : 10.0;
+          final isLan = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
           return Stack(
             children: [
               Positioned.fill(child: base),
-              if (_trackpadMode)
+              if (_isMobilePlatform && _trackpadMode)
                 Positioned(
                   left: cur.dx - 13,
                   top: cur.dy - 13,
@@ -1591,7 +1648,9 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                   ),
                 ),
-              Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
+              Positioned(left: 10, bottom: bottomPad, child: _sessionInfoPill(icon: Icons.circle, iconColor: const Color(0xFF22C55E), text: '已连接 · ${_fmtDuration(_sessionSeconds)}')),
+              Positioned(right: 10, bottom: bottomPad, child: _sessionInfoPill(icon: Icons.wifi_rounded, text: '信号良好 · $_currentFps FPS · ${isLan ? '局域网直连' : '服务器连接'}')),
+              if (_isMobilePlatform) Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
             ],
           );
         }

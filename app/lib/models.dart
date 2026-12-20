@@ -122,6 +122,7 @@ class AppState {
   static const _activeProfileKey = 'whalelink.activeProfileId';
   static const _devicesKey = 'whalelink.devices';
   static const _passwordsKey = 'whalelink.savedPasswords';
+  static const _recentKey = 'whalelink.recent';
 
   String localId = '';
   String localName = '';
@@ -134,6 +135,7 @@ class AppState {
   int latencyMs = 84;
   final List<RemoteDevice> devices = <RemoteDevice>[];
   final Map<String, String> savedPasswords = <String, String>{};
+  final List<Map<String, dynamic>> recentConnections = <Map<String, dynamic>>[];
   final RustDeskEngineBase engine = sharedRustDeskEngine;
   final List<ServerProfile> profiles = <ServerProfile>[ServerProfile.defaultRustDesk];
   String activeProfileId = ServerProfile.defaultRustDesk.id;
@@ -234,6 +236,20 @@ class AppState {
       }
     } catch (_) {
       devices.clear();
+    }
+    try {
+      final rawRecent = await _store.read(_recentKey);
+      if (rawRecent != null && rawRecent.isNotEmpty) {
+        final decoded = jsonDecode(rawRecent);
+        if (decoded is List) {
+          recentConnections.clear();
+          for (final item in decoded) {
+            if (item is Map) recentConnections.add(item.cast<String, dynamic>());
+          }
+        }
+      }
+    } catch (_) {
+      recentConnections.clear();
     }
     try {
       final rawPasswords = await _store.read(_passwordsKey);
@@ -365,6 +381,31 @@ class AppState {
   Future<void> removeDevice(String code) async {
     devices.removeWhere((d) => d.code == code);
     await _persistDevices();
+  }
+
+  Future<void> addRecentConnection(String code, {String name = '', LaunchKind kind = LaunchKind.desktop}) async {
+    final c = code.trim();
+    if (c.isEmpty) return;
+    recentConnections.removeWhere((e) => (e['code'] ?? '').toString() == c);
+    recentConnections.insert(0, {
+      'code': c,
+      'name': name.trim().isEmpty ? c : name.trim(),
+      'kind': kind.name,
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
+    if (recentConnections.length > 20) recentConnections.removeRange(20, recentConnections.length);
+    if (!persistenceEnabled) return;
+    try {
+      await _store.write(_recentKey, jsonEncode(recentConnections));
+    } catch (_) {}
+  }
+
+  Future<void> removeRecentConnection(String code) async {
+    recentConnections.removeWhere((e) => (e['code'] ?? '').toString() == code);
+    if (!persistenceEnabled) return;
+    try {
+      await _store.write(_recentKey, jsonEncode(recentConnections));
+    } catch (_) {}
   }
 
   Future<void> _persistProfiles() async {

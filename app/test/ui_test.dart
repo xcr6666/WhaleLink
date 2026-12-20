@@ -67,7 +67,7 @@ void main() {
 
     await tester.tap(find.text('最近'));
     await tester.pumpAndSettle();
-    expect(find.text('最近保存的设备，点击即可连接'), findsOneWidget);
+    expect(find.text('最近连接过的设备（含单次连接），点击即可重新连接'), findsOneWidget);
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
