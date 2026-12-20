@@ -116,6 +116,10 @@ class _SessionPageState extends State<SessionPage> {
   Offset _pinchStartPan = Offset.zero;
   Offset _pinchStartCenter = Offset.zero;
   final TextEditingController _mobileTextController = TextEditingController();
+  final FocusNode _mobileTypingFocus = FocusNode(debugLabel: 'mobile-remote-typing');
+  bool _mobileTypingOpen = false;
+  bool _suppressTextDiff = false;
+  String _remoteTypedText = '';
 
   bool get _isTerminal => widget.kind == LaunchKind.terminal;
   bool get _isFile => widget.kind == LaunchKind.file;
@@ -127,6 +131,8 @@ class _SessionPageState extends State<SessionPage> {
     _fullscreen = false;
     _barsVisible = true;
     _dropChannel.setMethodCallHandler(_onDropCall);
+    _mobileTypingFocus.addListener(_onTypingFocusChanged);
+    _mobileTextController.addListener(_onTypingChanged);
     widget.engine.addListener(_onEngineChanged);
     _eventSub = widget.engine.events.listen(_onEngineEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -160,6 +166,9 @@ class _SessionPageState extends State<SessionPage> {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _dropChannel.setMethodCallHandler(null);
+    _mobileTypingFocus.removeListener(_onTypingFocusChanged);
+    _mobileTextController.removeListener(_onTypingChanged);
+    _mobileTypingFocus.dispose();
     widget.engine.removeListener(_onEngineChanged);
     _eventSub?.cancel();
     _focusNode.dispose();
@@ -628,6 +637,72 @@ class _SessionPageState extends State<SessionPage> {
       await widget.engine.disconnect().timeout(const Duration(seconds: 2));
     } catch (_) {}
     _disconnecting = false;
+  }
+
+  void _toggleMobileTyping() {
+    if (_mobileTypingOpen) {
+      _closeMobileTyping();
+      return;
+    }
+    _suppressTextDiff = true;
+    _mobileTextController.clear();
+    _suppressTextDiff = false;
+    _remoteTypedText = '';
+    setState(() => _mobileTypingOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _mobileTypingFocus.requestFocus();
+    });
+  }
+
+  void _closeMobileTyping() {
+    _mobileTypingFocus.unfocus();
+    _suppressTextDiff = true;
+    _mobileTextController.clear();
+    _suppressTextDiff = false;
+    _remoteTypedText = '';
+    if (mounted) setState(() => _mobileTypingOpen = false);
+  }
+
+  void _onTypingFocusChanged() {
+    if (!_mobileTypingFocus.hasFocus && _mobileTypingOpen && mounted) {
+      _closeMobileTyping();
+    }
+  }
+
+  void _onTypingChanged() {
+    if (!_mobileTypingOpen || _suppressTextDiff || widget.watchOnly) return;
+    final value = _mobileTextController.value;
+    if (value.composing.isValid && !value.composing.isCollapsed) return; // 等输入法上屏
+    final next = value.text;
+    final prev = _remoteTypedText;
+    if (next == prev) return;
+    if (next.startsWith(prev)) {
+      final added = next.substring(prev.length);
+      if (added.isNotEmpty) widget.engine.sendText(added);
+    } else if (prev.startsWith(next)) {
+      final removed = prev.length - next.length;
+      for (var i = 0; i < removed; i++) {
+        widget.engine.sendKey('VK_BACK', down: true, press: true);
+        widget.engine.sendKey('VK_BACK', down: false, press: false);
+      }
+    } else {
+      for (var i = 0; i < prev.length; i++) {
+        widget.engine.sendKey('VK_BACK', down: true, press: true);
+        widget.engine.sendKey('VK_BACK', down: false, press: false);
+      }
+      if (next.isNotEmpty) widget.engine.sendText(next);
+    }
+    _remoteTypedText = next;
+  }
+
+  void _sendMobileEnter() {
+    if (widget.watchOnly) return;
+    widget.engine.sendKey('VK_ENTER', down: true, press: true);
+    widget.engine.sendKey('VK_ENTER', down: false, press: false);
+    _suppressTextDiff = true;
+    _mobileTextController.clear();
+    _suppressTextDiff = false;
+    _remoteTypedText = '';
   }
 
   Future<void> _showTextInput() async {
@@ -1151,7 +1226,7 @@ class _SessionPageState extends State<SessionPage> {
         child: Row(
           children: [
             _bottomAction(Icons.desktop_windows_rounded, '显示桌面', _showDesktop),
-            _bottomAction(Icons.keyboard_rounded, '键盘', _showTextInput),
+            _bottomAction(Icons.keyboard_rounded, '键盘', _toggleMobileTyping),
             _bottomAction(Icons.grid_view_rounded, '更多', () => _showControlPanel(e)),
           ],
         ),
@@ -1828,6 +1903,43 @@ class _SessionPageState extends State<SessionPage> {
           return Stack(
             children: [
               Positioned.fill(child: base),
+              if (_isMobilePlatform && _mobileTypingOpen && e.connected)
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: (_barsVisible && !_fullscreen) ? 74 : 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(color: const Color(0xEE161A22), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0x44FFFFFF))),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.keyboard_rounded, size: 18, color: Colors.white70),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: TextField(
+                            controller: _mobileTextController,
+                            focusNode: _mobileTypingFocus,
+                            autofocus: true,
+                            style: const TextStyle(color: Colors.white, fontSize: 14),
+                            cursorColor: Colors.white,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _sendMobileEnter(),
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              isDense: true,
+                              hintText: '直接输入到远端，退格可删除',
+                              hintStyle: TextStyle(color: Colors.white38, fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: _closeMobileTyping,
+                          child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.keyboard_hide_rounded, size: 20, color: Colors.white70)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               if (_pinStatusInfo || (_barsVisible && !_fullscreen))
                 Positioned(
                   top: 54,
