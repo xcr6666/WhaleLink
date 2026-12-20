@@ -222,6 +222,29 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   }
 
   @override
+  Future<void> toggleSessionOption(String option) async {
+    final bind = _bind;
+    final sid = _sessionId;
+    if (bind == null || sid == null) return;
+    try {
+      await bind.sessionToggleOption(sessionId: sid, value: option);
+    } catch (e) {
+      _log('toggleSessionOption $option failed: $e');
+    }
+  }
+
+  @override
+  Future<String> getControllingClients() async {
+    final bind = _bind;
+    if (bind == null) return '[]';
+    try {
+      return await bind.cmGetClientsState();
+    } catch (e) {
+      return '[]';
+    }
+  }
+
+  @override
   Future<void> discoverLan() async {
     final bind = _bind;
     if (bind == null) return;

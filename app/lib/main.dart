@@ -1,4 +1,6 @@
 // ignore_for_file: deprecated_member_use, prefer_const_constructors
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform, exit;
 
 import 'package:flutter/foundation.dart';
@@ -125,6 +127,66 @@ Future<void> launchSavedDeviceSession(
   }
 }
 
+
+class _BeingControlledBanner extends StatefulWidget {
+  const _BeingControlledBanner({required this.state});
+  final AppState state;
+
+  @override
+  State<_BeingControlledBanner> createState() => _BeingControlledBannerState();
+}
+
+class _BeingControlledBannerState extends State<_BeingControlledBanner> {
+  int _count = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    var count = 0;
+    try {
+      final raw = await widget.state.engine.getControllingClients();
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        for (final e in decoded) {
+          if (e is Map && e['disconnected'] != true) count++;
+        }
+      }
+    } catch (_) {}
+    if (mounted && count != _count) setState(() => _count = count);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_count <= 0) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(color: const Color(0xFFE8F3FF), borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        children: [
+          const Icon(Icons.cast_connected_rounded, size: 18, color: WLColors.blue),
+          const SizedBox(width: 8),
+          const Text('被控中', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: WLColors.blue)),
+          const SizedBox(width: 10),
+          Text('当前有 $_count 台设备正在控制此电脑', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: WLColors.textSecondary)),
+        ],
+      ),
+    );
+  }
+}
+
 class DesktopShell extends StatefulWidget {
   const DesktopShell({super.key, required this.state});
   final AppState state;
@@ -197,7 +259,7 @@ class _DesktopShellState extends State<DesktopShell> {
             ),
           ),
           Container(width: 1, color: WLColors.stroke),
-          Expanded(child: body),
+          Expanded(child: Column(children: [_BeingControlledBanner(state: state), Expanded(child: body)])),
         ],
       ),
     );

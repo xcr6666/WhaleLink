@@ -331,17 +331,29 @@ void main() {
 
     await tester.tap(find.text('更多'));
     await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('控制中心'), findsWidgets);
     expect(find.text('画质'), findsOneWidget);
-    expect(find.text('帧率上限'), findsOneWidget);
+    expect(find.text('帧率'), findsOneWidget);
     expect(find.text('分辨率'), findsOneWidget);
-    expect(find.text('鼠标模式'), findsOneWidget);
+    expect(find.text('外设 / 鼠标'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('高清'));
+    await tester.ensureVisible(find.text('画质'));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('高清'));
+    await tester.tap(find.text('画质'));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('高清（高画质）'), findsOneWidget);
+    await tester.ensureVisible(find.text('高清（高画质）'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('高清（高画质）'));
     await tester.pump(const Duration(milliseconds: 450));
     expect(engine.calls, contains('quality:best'));
 
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded).last);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.ensureVisible(find.text('外设 / 鼠标'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('外设 / 鼠标'));
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.ensureVisible(find.text('虚拟鼠标（触控板）'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('虚拟鼠标（触控板）'));

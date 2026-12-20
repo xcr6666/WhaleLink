@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'engine/engine_api.dart';
 import 'mac_permissions.dart';
 import 'window_control.dart';
+import 'engine/settings_store.dart';
 import 'models.dart';
 import 'theme.dart';
 
@@ -92,6 +93,8 @@ class _SessionPageState extends State<SessionPage> {
   String _quality = 'balanced';
   int _fps = 0;
   bool _screenshotBusy = false;
+  bool _clipboardEnabled = true;
+  String _selectedResolution = 'follow';
   int _sessionSeconds = 0;
   int _currentFps = 0;
   int _frameCounter = 0;
@@ -537,6 +540,65 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   Future<void> _disconnectAndPop() async {
+    if (_disconnecting) return;
+    if (!_isMobilePlatform && widget.engine.connected) {
+      final store = createKeyValueStore();
+      final saved = await store.read('whalelink.exitAction') ?? '';
+      if (saved == 'minimize') {
+        await WindowControl.minimize();
+        return;
+      }
+      if (saved == 'disconnect') {
+        await _forceDisconnectAndPop();
+        return;
+      }
+      if (!mounted) return;
+      var remember = false;
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('退出远程连接'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('确定要退出与【${widget.peerId}】的远程连接吗？\n也可以最小化窗口，让远控继续在后台运行。'),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Checkbox(value: remember, onChanged: (v) => setDialogState(() => remember = v ?? false)),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text('下次默认选择', style: TextStyle(fontSize: 12.5)),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+              TextButton(onPressed: () => Navigator.pop(ctx, 'minimize'), child: const Text('最小化窗口')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, 'disconnect'), child: const Text('退出连接')),
+            ],
+          ),
+        ),
+      );
+      if (action == null || !mounted) return;
+      if (remember) await store.write('whalelink.exitAction', action);
+      if (action == 'minimize') {
+        await WindowControl.minimize();
+        return;
+      }
+      await _forceDisconnectAndPop();
+      return;
+    }
+    await _forceDisconnectAndPop();
+  }
+
+  Future<void> _forceDisconnectAndPop() async {
     if (_disconnecting) return;
     _disconnecting = true;
     // 先强制退出页面（PopScope 会拦截 maybePop），再异步断开连接。
@@ -1173,135 +1235,223 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
+  String _qualityLabel(String q) {
+    switch (q) {
+      case 'low':
+        return '流畅';
+      case 'best':
+        return '高清';
+      default:
+        return '均衡';
+    }
+  }
+
+  String _fpsLabel(int fps) => fps == 0 ? '跟随被控端' : '$fps 帧';
+
   Future<void> _showControlPanel(RustDeskEngineBase e) async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF161A22),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            void refresh() {
-              if (mounted) setState(() {});
-              setSheetState(() {});
-            }
-            Widget section(String title, List<Widget> children) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white54)),
-                    const SizedBox(height: 7),
-                    Wrap(spacing: 8, runSpacing: 8, children: children),
-                  ],
-                ),
-              );
-            }
-            Widget chip(String label, bool selected, VoidCallback onTap) {
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onTap,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: selected ? WLColors.blue : const Color(0xFF252B36),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: selected ? Colors.white : Colors.white70)),
-                ),
-              );
-            }
-            Future<void> apply(Future<void> Function() action, {String? okText}) async {
-              try {
-                await action();
-                if (okText != null && mounted) {
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(okText), duration: const Duration(milliseconds: 1200)));
-                }
-              } catch (err) {
-                if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$err')));
-              }
-              refresh();
-            }
-            return SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text('控制', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white)),
-                        const Spacer(),
-                        IconButton(onPressed: () => Navigator.pop(sheetCtx), icon: const Icon(Icons.close_rounded, color: Colors.white70)),
-                      ],
-                    ),
-                    section('画质', [
-                      chip('流畅', _quality == 'low', () => apply(() => e.setImageQuality('low')).then((_) { _quality = 'low'; refresh(); })),
-                      chip('均衡', _quality == 'balanced', () => apply(() => e.setImageQuality('balanced')).then((_) { _quality = 'balanced'; refresh(); })),
-                      chip('高清', _quality == 'best', () => apply(() => e.setImageQuality('best')).then((_) { _quality = 'best'; refresh(); })),
-                    ]),
-                    section('帧率上限', [
-                      for (final fps in [30, 60, 90, 144])
-                        chip('$fps 帧', _fps == fps, () => apply(() => e.setCustomFps(fps)).then((_) { _fps = fps; refresh(); })),
-                    ]),
-                    section('分辨率', [
-                      for (final size in ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160'])
-                        chip(size.replaceAll('x', ' × '), false, () {
-                          final parts = size.split('x');
-                          apply(() => e.changeResolution(int.parse(parts[0]), int.parse(parts[1])), okText: '已请求分辨率 $size');
-                        }),
-                    ]),
-                    section('鼠标模式', [
-                      chip('触控（绝对坐标）', !_trackpadMode, () { setState(() => _trackpadMode = false); refresh(); }),
-                      chip('虚拟鼠标（触控板）', _trackpadMode, () { final sz = MediaQuery.maybeOf(context)?.size ?? const Size(400, 800); setState(() { _trackpadMode = true; _virtualCursor ??= Offset(sz.width / 2, sz.height / 2); }); e.setTrackpadSpeed(10); refresh(); }),
-                    ]),
-                    if (e.displays.length > 1)
-                      section('显示器', [
-                        for (final d in e.displays)
-                          chip(d.label, d.index == e.activeDisplay, () => apply(() => e.switchDisplay(d.index)).then((_) => refresh())),
-                      ]),
-                    section('视图缩放', [
-                      chip('放大', false, () { _zoomBy(1.25); refresh(); }),
-                      chip('缩小', false, () { _zoomBy(0.8); refresh(); }),
-                      chip('适应画面', _zoom <= 1.01, () { _resetZoom(); refresh(); }),
-                    ]),
-                    if (_isMobilePlatform)
-                      section('屏幕', [
-                        chip(_landscape ? '切换竖屏' : '切换横屏', _landscape, () => apply(_toggleOrientation).then((_) => refresh())),
-                        chip(_fullscreen ? '退出全屏' : '全屏（隐藏菜单）', _fullscreen, () => apply(_toggleFullscreen).then((_) => refresh())),
-                      ])
-                    else
-                      section('屏幕', [
-                        chip(_fullscreen ? '退出全屏' : '全屏（隐藏菜单）', _fullscreen, () => apply(_toggleFullscreen).then((_) => refresh())),
-                      ]),
-                    section('快捷键', [
-                      chip('Esc', false, () => _sendSpecialKey('VK_ESCAPE')),
-                      chip('Tab', false, () => _sendSpecialKey('VK_TAB')),
-                      chip('回车', false, () => _sendSpecialKey('VK_RETURN')),
-                      chip('退格', false, () => _sendSpecialKey('VK_BACK')),
-                      chip('Ctrl', _stickyCtrl, () { setState(() => _stickyCtrl = !_stickyCtrl); refresh(); }),
-                      chip('Alt', _stickyAlt, () { setState(() => _stickyAlt = !_stickyAlt); refresh(); }),
-                      chip('Shift', _stickyShift, () { setState(() => _stickyShift = !_stickyShift); refresh(); }),
-                      chip('Win/Cmd', _stickyCmd, () { setState(() => _stickyCmd = !_stickyCmd); refresh(); }),
-                    ]),
-                    section('工具', [
-                      chip('截图', false, () { Navigator.pop(sheetCtx); _saveScreenshot(e); }),
-                      chip('发送文本', false, () { Navigator.pop(sheetCtx); _showTextInput(); }),
-                      chip('显示桌面', false, () { Navigator.pop(sheetCtx); _showDesktop(); }),
-                      chip('断开远控', false, () { Navigator.pop(sheetCtx); _disconnectAndPop(); }),
-                    ]),
-                  ],
+    var page = 'main';
+    var resolutionLabel = _selectedResolution == 'follow' ? '跟随被控端' : _selectedResolution;
+
+    Widget buildPanel(BuildContext sheetCtx, StateSetter setSheetState) {
+      void refresh() {
+        if (mounted) setState(() {});
+        setSheetState(() {});
+      }
+
+      Future<void> apply(Future<void> Function() action, {String? okText}) async {
+        try {
+          await action();
+          if (okText != null && mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(okText), duration: const Duration(milliseconds: 1100)));
+          }
+        } catch (err) {
+          if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$err')));
+        }
+        refresh();
+      }
+
+      Widget row({required IconData icon, required String title, String? subtitle, Widget? trailing, VoidCallback? onTap, Color? color}) {
+        return ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+          leading: Icon(icon, size: 20, color: color ?? Colors.white70),
+          title: Text(title, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: color ?? Colors.white)),
+          subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(fontSize: 10.5, color: Colors.white54)),
+          trailing: trailing ?? (onTap != null ? const Icon(Icons.chevron_right_rounded, size: 19, color: Colors.white38) : null),
+          onTap: onTap,
+        );
+      }
+
+      Widget checkRow({required IconData icon, required String title, required bool selected, required VoidCallback onTap, String? subtitle}) {
+        return row(
+          icon: icon,
+          title: title,
+          subtitle: subtitle,
+          onTap: onTap,
+          trailing: selected ? const Icon(Icons.check_rounded, size: 19, color: WLColors.blueLight) : null,
+        );
+      }
+
+      Widget subHeader(String title) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Row(
+            children: [
+              IconButton(onPressed: () => setSheetState(() => page = 'main'), icon: const Icon(Icons.arrow_back_rounded, size: 20, color: Colors.white70)),
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Colors.white))),
+              IconButton(onPressed: () => Navigator.pop(sheetCtx), icon: const Icon(Icons.close_rounded, color: Colors.white70)),
+            ],
+          ),
+        );
+      }
+
+      List<Widget> rows;
+      if (page == 'quality') {
+        rows = [
+          subHeader('画质'),
+          checkRow(icon: Icons.auto_awesome_rounded, title: '自动 / 均衡（推荐）', subtitle: '由引擎自动平衡画质与流畅度', selected: _quality == 'balanced', onTap: () { _quality = 'balanced'; apply(() => e.setImageQuality('balanced'), okText: '画质已切换：均衡'); }),
+          checkRow(icon: Icons.speed_rounded, title: '流畅（低画质）', subtitle: '降低画质，优先流畅度', selected: _quality == 'low', onTap: () { _quality = 'low'; apply(() => e.setImageQuality('low'), okText: '画质已切换：流畅'); }),
+          checkRow(icon: Icons.hd_rounded, title: '高清（高画质）', subtitle: '画面更清晰，占用更高带宽', selected: _quality == 'best', onTap: () { _quality = 'best'; apply(() => e.setImageQuality('best'), okText: '画质已切换：高清'); }),
+        ];
+      } else if (page == 'fps') {
+        rows = [
+          subHeader('帧率'),
+          checkRow(icon: Icons.sync_rounded, title: '跟随被控端（默认）', subtitle: '使用被控端/引擎默认帧率', selected: _fps == 0, onTap: () { apply(() async { if (_fps != 0) await e.setCustomFps(0); }, okText: '帧率：跟随被控端'); _fps = 0; refresh(); }),
+          for (final fps in [30, 60, 90, 144])
+            checkRow(icon: Icons.slow_motion_video_rounded, title: '$fps 帧', selected: _fps == fps, onTap: () { apply(() => e.setCustomFps(fps), okText: '帧率已切换：$fps'); _fps = fps; refresh(); }),
+        ];
+      } else if (page == 'resolution') {
+        rows = [
+          subHeader('分辨率'),
+          checkRow(icon: Icons.aspect_ratio_rounded, title: '跟随被控端（默认）', subtitle: '不主动改变被控端分辨率', selected: resolutionLabel == '跟随被控端', onTap: () { resolutionLabel = '跟随被控端'; _selectedResolution = 'follow'; refresh(); }),
+          for (final size in ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160'])
+            checkRow(icon: Icons.aspect_ratio_rounded, title: size.replaceAll('x', ' × '), selected: resolutionLabel == size, onTap: () {
+              final parts = size.split('x');
+              resolutionLabel = size;
+              _selectedResolution = size;
+              apply(() => e.changeResolution(int.parse(parts[0]), int.parse(parts[1])), okText: '已请求分辨率 ${size.replaceAll('x', '×')}');
+            }),
+        ];
+      } else if (page == 'window') {
+        rows = [
+          subHeader('窗口'),
+          checkRow(icon: Icons.fit_screen_rounded, title: '自适应（适应窗口）', selected: _zoom <= 1.01, onTap: () { _resetZoom(); refresh(); }),
+          checkRow(icon: Icons.crop_free_rounded, title: '实际大小 1:1', subtitle: '重置为适应画面', selected: false, onTap: () { _resetZoom(); refresh(); }),
+          if (_isMobilePlatform) row(icon: Icons.screen_rotation_rounded, title: _landscape ? '切换竖屏' : '切换横屏', onTap: () async { await _toggleOrientation(); refresh(); }),
+          row(icon: Icons.fullscreen_rounded, title: _fullscreen ? '退出全屏' : '进入全屏（隐藏菜单）', onTap: () { Navigator.pop(sheetCtx); _toggleFullscreen(); }),
+          row(icon: Icons.zoom_in_rounded, title: '放大', onTap: () { _zoomBy(1.25); refresh(); }),
+          row(icon: Icons.zoom_out_rounded, title: '缩小', onTap: () { _zoomBy(0.8); refresh(); }),
+        ];
+      } else if (page == 'mouse') {
+        rows = [
+          subHeader('外设 · 鼠标模式'),
+          checkRow(icon: Icons.touch_app_rounded, title: '触控（绝对坐标）', subtitle: '直接点击远端位置', selected: !_trackpadMode, onTap: () { setState(() { _trackpadMode = false; }); refresh(); }),
+          checkRow(icon: Icons.mouse_rounded, title: '虚拟鼠标（触控板）', subtitle: '显示可见光标，相对移动', selected: _trackpadMode, onTap: () { final sz = MediaQuery.maybeOf(context)?.size ?? const Size(400, 800); setState(() { _trackpadMode = true; _virtualCursor ??= Offset(sz.width / 2, sz.height / 2); }); e.setTrackpadSpeed(10); refresh(); }),
+        ];
+      } else if (page == 'security') {
+        rows = [
+          subHeader('安全'),
+          row(icon: Icons.content_paste_rounded, title: '共享剪贴板', subtitle: '默认开启；同步本机与远端文本剪贴板', trailing: Switch(value: _clipboardEnabled, onChanged: (v) async { setState(() => _clipboardEnabled = v); await e.toggleSessionOption('disable-clipboard'); refresh(); })),
+          row(icon: Icons.visibility_outlined, title: widget.watchOnly ? '观看模式：只看不操作' : '当前为可操作模式'),
+        ];
+      } else if (page == 'tools') {
+        rows = [
+          subHeader('工具'),
+          row(icon: Icons.photo_camera_outlined, title: '截图', subtitle: '保存当前远端画面为 PNG', onTap: () { Navigator.pop(sheetCtx); _saveScreenshot(e); }),
+          row(icon: Icons.keyboard_alt_outlined, title: '发送文本', onTap: () { Navigator.pop(sheetCtx); _showTextInput(); }),
+          row(icon: Icons.desktop_windows_rounded, title: '显示桌面', onTap: () { Navigator.pop(sheetCtx); _showDesktop(); }),
+          row(icon: Icons.link_off_rounded, title: '退出远控', color: const Color(0xFFF97066), onTap: () { Navigator.pop(sheetCtx); _disconnectAndPop(); }),
+        ];
+      } else if (page == 'keys') {
+        rows = [
+          subHeader('快捷键'),
+          row(icon: Icons.keyboard_return_rounded, title: 'Esc', onTap: () { _sendSpecialKey('VK_ESCAPE'); refresh(); }),
+          row(icon: Icons.keyboard_tab_rounded, title: 'Tab', onTap: () { _sendSpecialKey('VK_TAB'); refresh(); }),
+          row(icon: Icons.subdirectory_arrow_left_rounded, title: '回车', onTap: () { _sendSpecialKey('VK_RETURN'); refresh(); }),
+          row(icon: Icons.backspace_outlined, title: '退格', onTap: () { _sendSpecialKey('VK_BACK'); refresh(); }),
+          row(icon: Icons.keyboard_command_key_rounded, title: 'Ctrl', trailing: Icon(_stickyCtrl ? Icons.check_circle_rounded : Icons.circle_outlined, size: 18, color: _stickyCtrl ? WLColors.blueLight : Colors.white38), onTap: () { setState(() => _stickyCtrl = !_stickyCtrl); refresh(); }),
+          row(icon: Icons.alt_route_rounded, title: 'Alt', trailing: Icon(_stickyAlt ? Icons.check_circle_rounded : Icons.circle_outlined, size: 18, color: _stickyAlt ? WLColors.blueLight : Colors.white38), onTap: () { setState(() => _stickyAlt = !_stickyAlt); refresh(); }),
+          row(icon: Icons.keyboard_arrow_up_rounded, title: 'Shift', trailing: Icon(_stickyShift ? Icons.check_circle_rounded : Icons.circle_outlined, size: 18, color: _stickyShift ? WLColors.blueLight : Colors.white38), onTap: () { setState(() => _stickyShift = !_stickyShift); refresh(); }),
+          row(icon: Icons.window_rounded, title: 'Win / Cmd', trailing: Icon(_stickyCmd ? Icons.check_circle_rounded : Icons.circle_outlined, size: 18, color: _stickyCmd ? WLColors.blueLight : Colors.white38), onTap: () { setState(() => _stickyCmd = !_stickyCmd); refresh(); }),
+        ];
+      } else if (page == 'display') {
+        rows = [
+          subHeader('显示屏'),
+          for (final d in e.displays)
+            checkRow(icon: Icons.monitor_rounded, title: d.label, selected: d.index == e.activeDisplay, onTap: () { apply(() => e.switchDisplay(d.index)); }),
+        ];
+      } else {
+        rows = [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 4),
+            child: Row(children: [
+              const Text('控制中心', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white)),
+              const Spacer(),
+              IconButton(onPressed: () => Navigator.pop(sheetCtx), icon: const Icon(Icons.close_rounded, color: Colors.white70)),
+            ]),
+          ),
+          row(icon: Icons.monitor_rounded, title: e.displays.isNotEmpty ? e.displays[e.activeDisplay.clamp(0, e.displays.length - 1)].label : '显示屏', subtitle: '切换显示屏', onTap: () => setSheetState(() => page = 'display')),
+          row(icon: Icons.hd_outlined, title: '画质', subtitle: _qualityLabel(_quality), onTap: () => setSheetState(() => page = 'quality')),
+          row(icon: Icons.speed_rounded, title: '帧率', subtitle: _fpsLabel(_fps), onTap: () => setSheetState(() => page = 'fps')),
+          row(icon: Icons.aspect_ratio_rounded, title: '分辨率', subtitle: resolutionLabel, onTap: () => setSheetState(() => page = 'resolution')),
+          row(icon: Icons.crop_free_rounded, title: '窗口', onTap: () => setSheetState(() => page = 'window')),
+          row(icon: Icons.mouse_rounded, title: '外设 / 鼠标', subtitle: _trackpadMode ? '虚拟鼠标' : '触控', onTap: () => setSheetState(() => page = 'mouse')),
+          row(icon: Icons.shield_outlined, title: '安全', subtitle: '共享剪贴板：${_clipboardEnabled ? '已开启' : '已关闭'}', onTap: () => setSheetState(() => page = 'security')),
+          row(icon: Icons.build_outlined, title: '工具', subtitle: '截图 / 发送文本 / 显示桌面', onTap: () => setSheetState(() => page = 'tools')),
+          row(icon: Icons.keyboard_outlined, title: '快捷键', onTap: () => setSheetState(() => page = 'keys')),
+          row(icon: Icons.link_off_rounded, title: '退出远控', color: const Color(0xFFF97066), onTap: () { Navigator.pop(sheetCtx); _disconnectAndPop(); }),
+        ];
+      }
+
+      return Material(
+        color: const Color(0xFF1B2029),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: _isMobilePlatform ? MediaQuery.of(context).size.height * 0.78 : 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: SingleChildScrollView(padding: const EdgeInsets.only(bottom: 10), child: Column(mainAxisSize: MainAxisSize.min, children: rows))),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_isMobilePlatform) {
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        builder: (sheetCtx) => StatefulBuilder(builder: (ctx, setSheetState) => SafeArea(top: false, child: ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(18)), child: buildPanel(sheetCtx, setSheetState)))),
+      );
+    } else {
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: '关闭控制中心',
+        barrierColor: Colors.black38,
+        transitionDuration: const Duration(milliseconds: 120),
+        pageBuilder: (ctx, _, __) => SafeArea(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 54, right: 12),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox(
+                  width: 310,
+                  child: StatefulBuilder(builder: (c, setSheetState) => buildPanel(c, setSheetState)),
                 ),
               ),
-            );
-          },
-        );
-      },
-    );
+            ),
+          ),
+        ),
+      );
+    }
   }
 
   String _fmtDuration(int sec) {
@@ -1317,7 +1467,7 @@ class _SessionPageState extends State<SessionPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: const Color(0x88161A22),
+          color: const Color(0x3D161A22),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
@@ -1325,7 +1475,7 @@ class _SessionPageState extends State<SessionPage> {
           children: [
             Icon(icon, size: icon == Icons.circle ? 7 : 12, color: iconColor ?? Colors.white70),
             const SizedBox(width: 4),
-            Text(text, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white70)),
+            Text(text, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xB3FFFFFF))),
           ],
         ),
       ),
@@ -1671,8 +1821,7 @@ class _SessionPageState extends State<SessionPage> {
         }
         if (e.connected) {
           final cur = _virtualCursor ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
-          final bottomPad = (_isMobilePlatform && _barsVisible && !_fullscreen) ? 78.0 : 10.0;
-          final isLan = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
+                  final isLan = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
           return Stack(
             children: [
               Positioned.fill(child: base),
@@ -1694,8 +1843,19 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                   ),
                 ),
-              Positioned(left: 10, bottom: bottomPad, child: _sessionInfoPill(icon: Icons.circle, iconColor: const Color(0xFF22C55E), text: '已连接 · ${_fmtDuration(_sessionSeconds)}')),
-              Positioned(right: 10, bottom: bottomPad, child: _sessionInfoPill(icon: Icons.wifi_rounded, text: '信号良好 · $_currentFps FPS · ${isLan ? '局域网直连' : '服务器连接'}')),
+              if (_barsVisible && !_fullscreen)
+                Positioned(
+                  top: 54,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: _sessionInfoPill(
+                      icon: Icons.circle,
+                      iconColor: const Color(0xCC22C55E),
+                      text: '已连接 ${_fmtDuration(_sessionSeconds)} · 信号良好 · $_currentFps FPS · ${isLan ? '局域网直连' : '服务器连接'}',
+                    ),
+                  ),
+                ),
               if (_isMobilePlatform) Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
             ],
           );

@@ -116,6 +116,8 @@ abstract class RustDeskEngineBase extends ChangeNotifier implements RemoteEngine
   Future<void> discoverLan();
   Future<String> getLanPeers();
   Future<void> setMainOption(String key, String value);
+  Future<void> toggleSessionOption(String option);
+  Future<String> getControllingClients();
   Future<void> reconnect();
   Future<void> sendPointer(String msg);
   Future<void> openTerminal(int terminalId, {int rows = 30, int cols = 100});

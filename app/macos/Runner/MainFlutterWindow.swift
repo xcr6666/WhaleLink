@@ -51,6 +51,9 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         window.setContentSize(NSSize(width: 960, height: 600))
         window.center()
         result(nil)
+      } else if call.method == "minimizeWindow" {
+        self?.miniaturize(nil)
+        result(nil)
       } else {
         result(FlutterMethodNotImplemented)
       }

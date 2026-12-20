@@ -41,6 +41,22 @@ bool FlutterWindow::OnCreate() {
   drop_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "whalelink/drop",
       &flutter::StandardMethodCodec::GetInstance());
+  window_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "whalelink/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() == "minimizeWindow") {
+          ShowWindow(GetHandle(), SW_MINIMIZE);
+          result->Success(flutter::EncodableValue());
+        } else if (call.method_name() == "restoreWindowed") {
+          ShowWindow(GetHandle(), SW_RESTORE);
+          result->Success(flutter::EncodableValue());
+        } else {
+          result->NotImplemented();
+        }
+      });
   DragAcceptFiles(GetHandle(), TRUE);
   AddTrayIcon();
 

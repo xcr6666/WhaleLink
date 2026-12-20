@@ -40,6 +40,7 @@ class FlutterWindow : public Win32Window {
   static constexpr UINT kTrayShowCommand = 1001;
   static constexpr UINT kTrayExitCommand = 1002;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> drop_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   NOTIFYICONDATAW tray_icon_{};
   bool tray_added_ = false;
 };

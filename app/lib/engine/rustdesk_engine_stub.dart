@@ -157,6 +157,12 @@ class RustDeskEngineStub extends RustDeskEngineBase {
   Future<void> discoverLan() async {}
 
   @override
+  Future<void> toggleSessionOption(String option) async {}
+
+  @override
+  Future<String> getControllingClients() async => '[]';
+
+  @override
   Future<String> getLanPeers() async => '[]';
 
   @override
