@@ -25,6 +25,11 @@ void main(List<String> args) {
   if (!kIsWeb && (args.contains('--cm') || Platform.executableArguments.contains('--cm'))) {
     exit(0);
   }
+  // RustDesk 硬编检测会以 --check-hwcodec-config 拉起自身；这是 Rust 侧探测进程，不是 Flutter UI，
+  // 必须直接退出，否则会再启动一套引擎/Flutter 造成端口冲突、CPU 100% 卡死。
+  if (!kIsWeb && (args.contains('--check-hwcodec-config') || Platform.executableArguments.contains('--check-hwcodec-config'))) {
+    exit(0);
+  }
   runApp(const WhaleLinkApp());
 }
 
