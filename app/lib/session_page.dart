@@ -117,6 +117,7 @@ class _SessionPageState extends State<SessionPage> {
     _barsVisible = true;
     // 手机端默认开启虚拟鼠标（可见光标 + 触控板相对移动），底部按钮可切回直接触控。
     _trackpadMode = _isMobilePlatform;
+    _dropChannel.setMethodCallHandler(_onDropCall);
     widget.engine.addListener(_onEngineChanged);
     _eventSub = widget.engine.events.listen(_onEngineEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -145,6 +146,7 @@ class _SessionPageState extends State<SessionPage> {
       ]);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
+    _dropChannel.setMethodCallHandler(null);
     widget.engine.removeListener(_onEngineChanged);
     _eventSub?.cancel();
     _focusNode.dispose();
@@ -401,6 +403,51 @@ class _SessionPageState extends State<SessionPage> {
     } catch (e) {
       if (mounted) setState(() => _pfError = '移除转发失败：$e');
     }
+  }
+
+  static const MethodChannel _dropChannel = MethodChannel('whalelink/drop');
+
+  Future<dynamic> _onDropCall(MethodCall call) async {
+    if (call.method == 'filesDropped') {
+      final args = call.arguments;
+      final paths = <String>[];
+      if (args is List) {
+        for (final a in args) {
+          final p = a.toString();
+          if (p.isNotEmpty) paths.add(p);
+        }
+      }
+      await _handleDroppedPaths(paths);
+    }
+    return null;
+  }
+
+  Future<void> _handleDroppedPaths(List<String> paths) async {
+    if (!mounted || paths.isEmpty) return;
+    final targetLabel = _filePath.isEmpty ? '远程桌面' : _filePath;
+    setState(() {
+      _transferIsUpload = true;
+      _downloadStatus = '正在上传 ${paths.length} 个文件到 $targetLabel…';
+      _downloadTotal = 0;
+      _downloadFinished = 0;
+    });
+    var ok = 0;
+    var fail = 0;
+    for (final path in paths) {
+      try {
+        final name = path.split(RegExp(r'[\\/]')).where((x) => x.isNotEmpty).last;
+        setState(() => _downloadStatus = '正在上传 $name → $targetLabel');
+        await widget.engine.uploadFile(path, _filePath);
+        ok++;
+      } catch (_) {
+        fail++;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _downloadStatus = '拖入上传完成：成功 $ok 个${fail > 0 ? '，失败 $fail 个' : ''} → $targetLabel';
+    });
+    await _loadRemoteDir(_filePath);
   }
 
   Future<void> _showUploadDialog() async {
@@ -816,7 +863,6 @@ class _SessionPageState extends State<SessionPage> {
       ),
     );
   }
-
   String _joinPath(String parent, String name) {
     if (parent.isEmpty) return name;
     final sep = parent.contains('\\') && !parent.contains('/') ? '\\' : '/';

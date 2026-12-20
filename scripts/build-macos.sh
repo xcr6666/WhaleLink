@@ -13,7 +13,7 @@ BUILD_DIR="/tmp/wl_flutter_macos_build_$$"
 mkdir -p "$BUILD_DIR"
 rsync -a --exclude build --exclude .dart_tool "$ROOT/app/" "$BUILD_DIR/"
 cd "$BUILD_DIR"
-flutter pub get
+flutter pub get --offline || flutter pub get
 flutter build macos --release "$@"
 APP="$BUILD_DIR/build/macos/Build/Products/Release/WhaleLink.app"
 if [ ! -d "$APP" ]; then

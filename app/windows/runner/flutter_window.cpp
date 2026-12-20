@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
+#include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -37,6 +38,10 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  drop_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "whalelink/drop",
+      &flutter::StandardMethodCodec::GetInstance());
+  DragAcceptFiles(GetHandle(), TRUE);
   AddTrayIcon();
 
   return true;
@@ -44,6 +49,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   RemoveTrayIcon();
+  DragAcceptFiles(GetHandle(), FALSE);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -66,6 +72,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DROPFILES: {
+      HDROP drop = reinterpret_cast<HDROP>(wparam);
+      UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+      flutter::EncodableList files;
+      for (UINT i = 0; i < count; i++) {
+        UINT len = DragQueryFileW(drop, i, nullptr, 0);
+        std::wstring path(len + 1, L'\0');
+        DragQueryFileW(drop, i, &path[0], len + 1);
+        path.resize(len);
+        files.push_back(flutter::EncodableValue(Utf8FromUtf16(path.c_str())));
+      }
+      DragFinish(drop);
+      if (drop_channel_) {
+        drop_channel_->InvokeMethod(
+            "filesDropped",
+            std::make_unique<flutter::EncodableValue>(files));
+      }
+      return 0;
+    }
     case WM_CLOSE:
       // 关闭窗口时隐藏到托盘，后台继续运行（远程被控不断开）。
       ShowWindow(hwnd, SW_HIDE);

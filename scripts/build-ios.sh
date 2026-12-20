@@ -46,9 +46,9 @@ if [ "$ENGINE" = "1" ]; then
   printf '\n#include "Engine.xcconfig"\n' >> ios/Flutter/Release.xcconfig
 fi
 
-flutter pub get
+flutter pub get --offline || flutter pub get
 if [ "$DEVICE" = "1" ]; then
-  flutter build ios --no-codesign "$@"
+  flutter build ios --no-codesign --no-pub "$@"
   APP="$BUILD_DIR/build/ios/iphoneos/Runner.app"
   mkdir -p "$ROOT/dist"
   rm -f "$ROOT/dist/WhaleLink-iOS-device-unsigned.zip"
@@ -65,14 +65,14 @@ if [ "$DEVICE" = "1" ]; then
   echo "IPA: $ROOT/dist/WhaleLink-iOS-device-unsigned.ipa"
 else
   if [ "$ENGINE" = "1" ]; then
-    flutter build ios --simulator --config-only
+    flutter build ios --simulator --config-only --no-pub
     xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
       -derivedDataPath "$BUILD_DIR/build/ios/DerivedData" \
       ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
     APP="$BUILD_DIR/build/ios/DerivedData/Build/Products/Debug-iphonesimulator/Runner.app"
   else
-    flutter build ios --simulator --no-codesign "$@"
+    flutter build ios --simulator --no-codesign --no-pub "$@"
     APP="$BUILD_DIR/build/ios/iphonesimulator/Runner.app"
   fi
   mkdir -p "$ROOT/dist"

@@ -28,9 +28,16 @@ class DeviceDetailPage extends StatefulWidget {
 }
 
 class _DeviceDetailPageState extends State<DeviceDetailPage> {
-  RemoteDevice get device => widget.device;
+  late RemoteDevice _device;
+  RemoteDevice get device => _device;
   AppState get state => widget.state;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _device = widget.device;
+  }
 
   Future<String?> _askPassword() async {
     final saved = state.passwordFor(device.code);
@@ -68,6 +75,44 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _editDevice() async {
+    final nameController = TextEditingController(text: device.name);
+    final noteController = TextEditingController(text: device.note);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑设备'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameController, decoration: const InputDecoration(hintText: '设备名称')),
+            const SizedBox(height: 10),
+            TextField(controller: noteController, maxLines: 3, decoration: const InputDecoration(hintText: '备注（例如：家里电脑、办公室）')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (saved != true) {
+      nameController.dispose();
+      noteController.dispose();
+      return;
+    }
+    final newName = nameController.text.trim().isEmpty ? device.name : nameController.text.trim();
+    final newNote = noteController.text.trim();
+    nameController.dispose();
+    noteController.dispose();
+    final updated = RemoteDevice(name: newName, code: device.code, note: newNote, favorite: device.favorite);
+    await state.addDevice(updated);
+    widget.onChanged?.call();
+    if (!mounted) return;
+    setState(() => _device = updated);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('设备名称/备注已保存'), duration: Duration(milliseconds: 1200)));
   }
 
   Future<void> _toggleFavorite() async {
@@ -137,6 +182,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
         ),
         title: Text(device.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: WLColors.textPrimary)),
         actions: [
+          IconButton(
+            tooltip: '编辑名称/备注',
+            onPressed: _editDevice,
+            icon: const Icon(Icons.edit_outlined, color: WLColors.textSecondary),
+          ),
           IconButton(
             tooltip: device.favorite ? '取消收藏' : '收藏',
             onPressed: _toggleFavorite,

@@ -6,6 +6,9 @@
 
 #include <memory>
 #include <shellapi.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <flutter/encodable_value.h>
 
 #include "win32_window.h"
 
@@ -36,6 +39,7 @@ class FlutterWindow : public Win32Window {
   static constexpr UINT kTrayMessage = WM_APP + 101;
   static constexpr UINT kTrayShowCommand = 1001;
   static constexpr UINT kTrayExitCommand = 1002;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> drop_channel_;
   NOTIFYICONDATAW tray_icon_{};
   bool tray_added_ = false;
 };

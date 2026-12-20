@@ -3,7 +3,20 @@ import FlutterMacOS
 import ApplicationServices
 import CoreGraphics
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
+  private var dropChannel: FlutterMethodChannel?
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return .copy
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return false }
+    let paths = urls.map { $0.path }
+    dropChannel?.invokeMethod("filesDropped", arguments: paths)
+    return true
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
@@ -13,6 +26,8 @@ class MainFlutterWindow: NSWindow {
     self.center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    dropChannel = FlutterMethodChannel(name: "whalelink/drop", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    self.registerForDraggedTypes([.fileURL])
     // 由 AppDelegate 作为窗口代理拦截关闭事件，实现后台常驻。
     self.delegate = NSApplication.shared.delegate as? NSWindowDelegate
 
