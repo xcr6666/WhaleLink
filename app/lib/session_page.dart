@@ -110,10 +110,14 @@ class _SessionPageState extends State<SessionPage> {
     super.initState();
     _fullscreen = false;
     _barsVisible = true;
+    // 手机端默认开启虚拟鼠标（可见光标 + 触控板相对移动），底部按钮可切回直接触控。
+    _trackpadMode = _isMobilePlatform;
     widget.engine.addListener(_onEngineChanged);
     _eventSub = widget.engine.events.listen(_onEngineEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      if (widget.engine.connected) _scheduleBarsHide();
     });
   }
 
@@ -189,7 +193,7 @@ class _SessionPageState extends State<SessionPage> {
     setState(() {});
     final e = widget.engine;
     if (e.connected) {
-      if (_barsHideTimer == null) _scheduleBarsHide();
+      if (_barsVisible && _barsHideTimer == null) _scheduleBarsHide();
     } else {
       _barsHideTimer?.cancel();
       _barsHideTimer = null;
@@ -994,7 +998,7 @@ class _SessionPageState extends State<SessionPage> {
             _bottomAction(Icons.keyboard_rounded, '键盘', _showTextInput),
             _bottomAction(
               _trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded,
-              _trackpadMode ? '触控板' : '触控',
+              _trackpadMode ? '虚拟鼠标' : '触控',
               _toggleMouseMode,
               active: _trackpadMode,
             ),
@@ -1733,10 +1737,13 @@ class _SessionPageState extends State<SessionPage> {
         _singleTouchMoved = true;
         _longPressTimer?.cancel();
       }
-      if (_trackpadMode) {
-        if (_singleTouchMoved) {
-          final last = _singleTouchLast ?? ev.localPosition;
-          final delta = ev.localPosition - last;
+      if (_singleTouchMoved) {
+        final last = _singleTouchLast ?? ev.localPosition;
+        final delta = ev.localPosition - last;
+        if (_zoom > 1.01) {
+          // 放大后单指拖动平移画面（左右/上下都可以）。
+          setState(() => _pan += delta);
+        } else if (_trackpadMode) {
           final dx = (delta.dx * 1.8).round();
           final dy = (delta.dy * 1.8).round();
           if (dx != 0 || dy != 0) e.sendMouseRelative(dx, dy);
@@ -1747,9 +1754,9 @@ class _SessionPageState extends State<SessionPage> {
               (cur.dy + delta.dy).clamp(rect.top, rect.bottom),
             );
           });
+        } else {
+          _sendMove(ev.localPosition, rect, scale, e);
         }
-      } else if (_singleTouchMoved) {
-        _sendMove(ev.localPosition, rect, scale, e);
       }
       _singleTouchLast = ev.localPosition;
     }
