@@ -27,9 +27,10 @@ class _LanDiscoveryCardState extends State<LanDiscoveryCard> {
   void initState() {
     super.initState();
     _scan();
-    _poll = Timer.periodic(const Duration(seconds: 2), (_) async {
+    _poll = Timer.periodic(const Duration(seconds: 3), (_) async {
       _tick++;
-      if (_tick % 3 == 0) {
+      // 降低自动扫描频率，避免 UDP 广播扫描长期占用 CPU；用户仍可点「刷新」立即扫描。
+      if (_tick % 5 == 0 && !_scanning) {
         unawaited(widget.state.engine.discoverLan());
       }
       await _load();
