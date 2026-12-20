@@ -1,0 +1,19 @@
+# 内部文档/对比材料，不开源
+HANDOVER.md
+TASKBOOK.md
+COMPARE_UU_TODESK.md
+IMPROVEMENT_PLAN.md
+compare_shots/
+compare_shots.zip
+# 构建产物
+dist/
+standalone/dist/
+**/build/
+**/.dart_tool/
+**/target/
+**/node_modules/
+# 本地私有配置与日志
+*.local.json
+*.local.dart
+*.log
+.env

@@ -1,0 +1,52 @@
+import Cocoa
+import FlutterMacOS
+import ApplicationServices
+import CoreGraphics
+
+class MainFlutterWindow: NSWindow {
+  override func awakeFromNib() {
+    let flutterViewController = FlutterViewController()
+    self.contentViewController = flutterViewController
+    self.title = "鲸联"
+    self.setContentSize(NSSize(width: 960, height: 600))
+    self.contentMinSize = NSSize(width: 900, height: 520)
+    self.center()
+
+    RegisterGeneratedPlugins(registry: flutterViewController)
+    // 由 AppDelegate 作为窗口代理拦截关闭事件，实现后台常驻。
+    self.delegate = NSApplication.shared.delegate as? NSWindowDelegate
+
+    let permissionsChannel = FlutterMethodChannel(
+      name: "whalelink/permissions",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    permissionsChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "status":
+        result([
+          "screenRecording": CGPreflightScreenCaptureAccess(),
+          "accessibility": AXIsProcessTrusted()
+        ])
+      case "requestScreenRecording":
+        result(CGRequestScreenCaptureAccess())
+      case "requestAccessibility":
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        result(AXIsProcessTrustedWithOptions(options))
+      case "openScreenRecordingSettings":
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+          NSWorkspace.shared.open(url)
+        }
+        result(nil)
+      case "openAccessibilitySettings":
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+          NSWorkspace.shared.open(url)
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    super.awakeFromNib()
+  }
+}

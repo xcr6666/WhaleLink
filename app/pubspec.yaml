@@ -1,0 +1,27 @@
+name: whalelink_app
+description: WhaleLink standalone cross-platform client UI (macOS / Windows / Android / iOS)
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.1.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_rust_bridge: "1.80.1"
+  ffi: ^2.1.0
+  freezed_annotation: ^2.4.4
+  uuid: ^3.0.7
+  meta: ^1.16.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/app_icon.png
