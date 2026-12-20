@@ -3,10 +3,10 @@ import 'package:whalelink_app/engine/engine_settings.dart';
 
 void main() {
   test('quality presets map to the same RustDesk options as macOS', () {
-    expect(QualityPreset.smart.options, {'enable-hwcodec': 'N', 'av1-test': 'N', 'codec-preference': 'auto'});
+    expect(QualityPreset.smart.options, {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'vp8'});
     expect(QualityPreset.smooth.options['codec-preference'], 'vp8');
-    expect(QualityPreset.hd.options['codec-preference'], 'vp9');
-    expect(QualityPreset.ultra.options, {'enable-hwcodec': 'N', 'av1-test': 'Y', 'codec-preference': 'av1'});
+    expect(QualityPreset.hd.options['codec-preference'], 'vp8');
+    expect(QualityPreset.ultra.options, {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'auto'});
     expect(QualityPreset.values.length, 5);
   });
 
@@ -22,7 +22,7 @@ void main() {
       ..allowRemoteRestart = false
       ..approveMode = 'click';
     final o = s.toEngineOptions(serverOptions: {'custom-rendezvous-server': 'a:1', 'relay-server': 'b:2'});
-    expect(o['codec-preference'], 'vp9');
+    expect(o['codec-preference'], 'vp8');
     expect(o['enable-clipboard'], 'N');
     expect(o['enable-audio'], 'N');
     expect(o['enable-privacy-mode'], 'Y');

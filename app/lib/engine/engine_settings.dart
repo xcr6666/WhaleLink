@@ -10,17 +10,19 @@ enum QualityPreset {
   final String label;
 
   Map<String, String> get options {
+    // 速度优先：默认开启硬件编解码，并优先 H.264（硬件/软件编码都更轻、延迟更低）。
+    // AV1 软件编码非常吃 CPU，仅在用户明确选原画/超清时保留较高画质档位，但仍不强制 AV1。
     switch (this) {
       case QualityPreset.smart:
-        return {'enable-hwcodec': 'N', 'av1-test': 'N', 'codec-preference': 'auto'};
+        return {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'vp8'};
       case QualityPreset.smooth:
-        return {'enable-hwcodec': 'N', 'av1-test': 'N', 'codec-preference': 'vp8'};
+        return {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'vp8'};
       case QualityPreset.hd:
-        return {'enable-hwcodec': 'N', 'av1-test': 'N', 'codec-preference': 'vp9'};
+        return {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'vp8'};
       case QualityPreset.ultra:
-        return {'enable-hwcodec': 'N', 'av1-test': 'Y', 'codec-preference': 'av1'};
+        return {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'auto'};
       case QualityPreset.original:
-        return {'enable-hwcodec': 'N', 'av1-test': 'Y', 'codec-preference': 'av1'};
+        return {'enable-hwcodec': 'Y', 'av1-test': 'N', 'codec-preference': 'auto'};
     }
   }
 }
