@@ -325,7 +325,7 @@ void main() {
 
     expect(find.text('更多'), findsOneWidget);
     expect(find.text('显示桌面'), findsOneWidget);
-    expect(find.text('触控'), findsOneWidget);
+    expect(find.text('虚拟鼠标'), findsNothing);
 
     await tester.tap(find.text('更多'));
     await tester.pump(const Duration(milliseconds: 450));
@@ -333,7 +333,7 @@ void main() {
     expect(find.text('画质'), findsOneWidget);
     expect(find.text('帧率'), findsOneWidget);
     expect(find.text('分辨率'), findsOneWidget);
-    expect(find.text('外设 / 鼠标'), findsOneWidget);
+    expect(find.text('触屏手势说明'), findsOneWidget);
 
     await tester.ensureVisible(find.text('画质'));
     await tester.pump(const Duration(milliseconds: 100));
@@ -348,15 +348,13 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.arrow_back_rounded).last);
     await tester.pump(const Duration(milliseconds: 450));
-    await tester.ensureVisible(find.text('外设 / 鼠标'));
+    await tester.ensureVisible(find.text('触屏手势说明'));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('外设 / 鼠标'));
+    await tester.tap(find.text('触屏手势说明'));
     await tester.pump(const Duration(milliseconds: 450));
-    await tester.ensureVisible(find.text('虚拟鼠标（触控板）'));
+    await tester.ensureVisible(find.text('三指上下滑：滚轮'));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('虚拟鼠标（触控板）'));
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(engine.calls, contains('trackpad:10'));
+    expect(find.text('双指捏合：画面缩放'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

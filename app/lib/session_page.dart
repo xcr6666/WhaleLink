@@ -13,8 +13,6 @@ import 'package:flutter/services.dart';
 import 'engine/engine_api.dart';
 import 'mac_permissions.dart';
 import 'window_control.dart';
-import 'virtual_mouse_cursor.dart';
-import 'floating_virtual_mouse.dart';
 import 'engine/settings_store.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -95,8 +93,6 @@ class _SessionPageState extends State<SessionPage> {
   bool _stickyCmd = false;
   bool _landscape = false;
   bool _fullscreen = false;
-  bool _trackpadMode = false;
-  Offset? _virtualCursor;
   String _quality = 'balanced';
   int _fps = 0;
   bool _screenshotBusy = false;
@@ -130,8 +126,6 @@ class _SessionPageState extends State<SessionPage> {
     super.initState();
     _fullscreen = false;
     _barsVisible = true;
-    // 手机端默认直接触屏操作；需要相对移动/可见光标时再手动切到「虚拟鼠标」。
-    _trackpadMode = false;
     _dropChannel.setMethodCallHandler(_onDropCall);
     widget.engine.addListener(_onEngineChanged);
     _eventSub = widget.engine.events.listen(_onEngineEvent);
@@ -1158,12 +1152,6 @@ class _SessionPageState extends State<SessionPage> {
           children: [
             _bottomAction(Icons.desktop_windows_rounded, '显示桌面', _showDesktop),
             _bottomAction(Icons.keyboard_rounded, '键盘', _showTextInput),
-            _bottomAction(
-              _trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded,
-              _trackpadMode ? '虚拟鼠标' : '触控',
-              _toggleMouseMode,
-              active: _trackpadMode,
-            ),
             _bottomAction(Icons.grid_view_rounded, '更多', () => _showControlPanel(e)),
           ],
         ),
@@ -1205,17 +1193,6 @@ class _SessionPageState extends State<SessionPage> {
         ),
       ),
     );
-  }
-
-  void _toggleMouseMode() {
-    final size = MediaQuery.maybeOf(context)?.size ?? const Size(400, 800);
-    setState(() {
-      _trackpadMode = !_trackpadMode;
-      if (_trackpadMode) {
-        _virtualCursor ??= Offset(size.width / 2, size.height / 2);
-      }
-    });
-    widget.engine.setTrackpadSpeed(10);
   }
 
   void _showDesktop() {
@@ -1386,8 +1363,9 @@ class _SessionPageState extends State<SessionPage> {
       } else if (page == 'mouse') {
         rows = [
           subHeader('外设 · 鼠标模式'),
-          checkRow(icon: Icons.touch_app_rounded, title: '触控（绝对坐标）', subtitle: '直接点击远端位置', selected: !_trackpadMode, onTap: () { setState(() { _trackpadMode = false; }); refresh(); }),
-          checkRow(icon: Icons.mouse_rounded, title: '虚拟鼠标（触控板）', subtitle: '显示可见光标，相对移动', selected: _trackpadMode, onTap: () { final sz = MediaQuery.maybeOf(context)?.size ?? const Size(400, 800); setState(() { _trackpadMode = true; _virtualCursor ??= Offset(sz.width / 2, sz.height / 2); }); e.setTrackpadSpeed(10); refresh(); }),
+          row(icon: Icons.touch_app_rounded, title: '触屏模式（固定）', subtitle: '单击左键 · 双击双击 · 长按右键 · 单指拖动'),
+          row(icon: Icons.zoom_in_rounded, title: '双指捏合：画面缩放', subtitle: '放大后单指拖动平移画面'),
+          row(icon: Icons.swap_vert_rounded, title: '三指上下滑：滚轮', subtitle: '与画面缩放互不冲突'),
         ];
       } else if (page == 'security') {
         rows = [
@@ -1437,7 +1415,7 @@ class _SessionPageState extends State<SessionPage> {
           row(icon: Icons.speed_rounded, title: '帧率', subtitle: _fpsLabel(_fps), onTap: () => setSheetState(() => page = 'fps')),
           row(icon: Icons.aspect_ratio_rounded, title: '分辨率', subtitle: resolutionLabel, onTap: () => setSheetState(() => page = 'resolution')),
           row(icon: Icons.crop_free_rounded, title: '窗口', onTap: () => setSheetState(() => page = 'window')),
-          row(icon: Icons.mouse_rounded, title: '外设 / 鼠标', subtitle: _trackpadMode ? '虚拟鼠标' : '触控', onTap: () => setSheetState(() => page = 'mouse')),
+          row(icon: Icons.touch_app_rounded, title: '触屏手势说明', subtitle: '触屏模式（已移除虚拟鼠标）', onTap: () => setSheetState(() => page = 'mouse')),
           row(icon: Icons.shield_outlined, title: '安全', subtitle: '共享剪贴板：${_clipboardEnabled ? '已开启' : '已关闭'}', onTap: () => setSheetState(() => page = 'security')),
           row(icon: Icons.build_outlined, title: '工具', subtitle: '截图 / 发送文本 / 显示桌面', onTap: () => setSheetState(() => page = 'tools')),
           row(icon: Icons.keyboard_outlined, title: '快捷键', onTap: () => setSheetState(() => page = 'keys')),
@@ -1532,38 +1510,6 @@ class _SessionPageState extends State<SessionPage> {
             Text(text, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: Color(0x99FFFFFF))),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _floatingMouseBall(RustDeskEngineBase e) {
-    return GestureDetector(
-      onTap: _toggleMouseMode,
-      onPanUpdate: (details) {
-        if (!_trackpadMode || widget.watchOnly) return;
-        final dx = (details.delta.dx * 1.6).round();
-        final dy = (details.delta.dy * 1.6).round();
-        if (dx != 0 || dy != 0) e.sendMouseRelative(dx, dy);
-        final size = MediaQuery.maybeOf(context)?.size ?? const Size(400, 800);
-        final cur = _virtualCursor ?? Offset(size.width / 2, size.height / 2);
-        setState(() {
-          _virtualCursor = Offset(
-            (cur.dx + details.delta.dx).clamp(0.0, size.width),
-            (cur.dy + details.delta.dy).clamp(0.0, size.height),
-          );
-        });
-      },
-      child: Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          color: const Color(0xCC161A22),
-          shape: BoxShape.circle,
-          border: Border.all(color: _trackpadMode ? WLColors.blueLight : const Color(0xFF3A4252), width: 1.4),
-        ),
-        child: _trackpadMode
-            ? const Center(child: VirtualMouseCursor(size: 30))
-            : const Icon(Icons.touch_app_rounded, size: 22, color: Colors.white),
       ),
     );
   }
@@ -1876,19 +1822,12 @@ class _SessionPageState extends State<SessionPage> {
           );
         }
         if (e.connected) {
-          final cur = _virtualCursor ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
                   final direct = widget.engine.connectionDirect;
           final isIp = RegExp(r'^\d{1,3}(\.\d{1,3}){3}').hasMatch(widget.peerId) || widget.peerId.contains(':21118');
           final connLabel = direct ? (isIp ? '局域网直连' : '直连（P2P）') : '服务器中继';
           return Stack(
             children: [
               Positioned.fill(child: base),
-              if (_isMobilePlatform && _trackpadMode)
-                Positioned(
-                  left: cur.dx - 4,
-                  top: cur.dy - 3,
-                  child: const VirtualMouseCursor(size: 36),
-                ),
               if (_pinStatusInfo || (_barsVisible && !_fullscreen))
                 Positioned(
                   top: 54,
@@ -1901,19 +1840,6 @@ class _SessionPageState extends State<SessionPage> {
                       text: '已连接 ${_fmtDuration(_sessionSeconds)} · $_currentFps FPS · 延迟 ${_latencyMs > 0 ? '${_latencyMs}ms' : (_latencyMs < 0 ? '>2s' : '--')} · $connLabel',
                     ),
                   ),
-                ),
-              if (_isMobilePlatform && !_trackpadMode) Positioned(right: 12, bottom: 16, child: _floatingMouseBall(e)),
-              if (_isMobilePlatform && _trackpadMode)
-                FloatingVirtualMouse(
-                  engine: e,
-                  watchOnly: widget.watchOnly,
-                  onCursorMove: (d) {
-                    final cur = _virtualCursor ?? Offset(rect.center.dx, rect.center.dy);
-                    setState(() => _virtualCursor = Offset(
-                      (cur.dx + d.dx).clamp(rect.left, rect.right),
-                      (cur.dy + d.dy).clamp(rect.top, rect.bottom),
-                    ));
-                  },
                 ),
             ],
           );
@@ -2001,14 +1927,10 @@ class _SessionPageState extends State<SessionPage> {
         if (!mounted || widget.watchOnly) return;
         if (_touchPoints.length == 1 && !_singleTouchMoved && _singleTouchStart != null) {
           _singleTouchLongPress = true;
-          if (_trackpadMode) {
-            unawaited(_rawClick('right', e));
-          } else {
-            unawaited(_clickAt(_singleTouchStart!, rect, scale, e, button: 'right'));
-          }
+          unawaited(_clickAt(_singleTouchStart!, rect, scale, e, button: 'right'));
         }
       });
-      if (!_trackpadMode) _sendMove(ev.localPosition, rect, scale, e);
+      _sendMove(ev.localPosition, rect, scale, e);
     } else if (_touchPoints.length == 2) {
       _longPressTimer?.cancel();
       _releaseTouchDrag(rect, scale, e);
@@ -2093,19 +2015,6 @@ class _SessionPageState extends State<SessionPage> {
         if (_zoom > 1.01) {
           // 放大后单指拖动平移画面（左右/上下都可以）。
           setState(() => _pan += delta);
-        } else if (_trackpadMode) {
-          if (!_singleTouchLongPress) {
-            final dx = (delta.dx * 1.8).round();
-            final dy = (delta.dy * 1.8).round();
-            if (dx != 0 || dy != 0) e.sendMouseRelative(dx, dy);
-            final cur = _virtualCursor ?? Offset(rect.center.dx, rect.center.dy);
-            setState(() {
-              _virtualCursor = Offset(
-                (cur.dx + delta.dx).clamp(rect.left, rect.right),
-                (cur.dy + delta.dy).clamp(rect.top, rect.bottom),
-              );
-            });
-          }
         } else if (!_singleTouchLongPress) {
           // 触屏模式下单指拖动 = 按住左键拖拽（选择文本/拖窗口/拖滚动条）。
           if (!_singleTouchDragging) {
@@ -2156,11 +2065,7 @@ class _SessionPageState extends State<SessionPage> {
       if (_twoFingerMode != 'three') {
         final center = _twoFingerCenter;
         if (_twoFingerMoved < 18) {
-          if (_trackpadMode) {
-            unawaited(_rawClick('right', e));
-          } else {
-            unawaited(_clickAt(center, rect, scale, e, button: 'right'));
-          }
+          unawaited(_clickAt(center, rect, scale, e, button: 'right'));
         }
       }
       _twoFingerGesture = false;
@@ -2184,19 +2089,11 @@ class _SessionPageState extends State<SessionPage> {
             (point - lastPos).distance < 24) {
           _lastTapTime = null;
           _lastTapLocal = null;
-          if (_trackpadMode) {
-            unawaited(_rawDoubleClick(e));
-          } else {
-            unawaited(_doubleClickAt(point, rect, scale, e));
-          }
+          unawaited(_doubleClickAt(point, rect, scale, e));
         } else {
           _lastTapTime = now;
           _lastTapLocal = point;
-          if (_trackpadMode) {
-            unawaited(_rawClick('left', e));
-          } else {
-            unawaited(_clickAt(point, rect, scale, e));
-          }
+          unawaited(_clickAt(point, rect, scale, e));
         }
       }
     }
@@ -2224,19 +2121,6 @@ class _SessionPageState extends State<SessionPage> {
     _threeFingerLastCenter = null;
     _threeFingerAccum = 0;
     _handlePointerCancel(e);
-  }
-
-  Future<void> _rawClick(String button, RustDeskEngineBase e) async {
-    if (widget.watchOnly) return;
-    await e.sendMouseButtonRaw('down', button);
-    await Future.delayed(const Duration(milliseconds: 55));
-    await e.sendMouseButtonRaw('up', button);
-  }
-
-  Future<void> _rawDoubleClick(RustDeskEngineBase e) async {
-    await _rawClick('left', e);
-    await Future.delayed(const Duration(milliseconds: 70));
-    await _rawClick('left', e);
   }
 
   void _handlePointerDown(PointerDownEvent ev, Rect rect, double scale, RustDeskEngineBase e) {
