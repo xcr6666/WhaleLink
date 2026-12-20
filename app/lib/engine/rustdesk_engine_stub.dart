@@ -171,6 +171,9 @@ class RustDeskEngineStub extends RustDeskEngineBase {
   Future<int> measureLatency() async => 0;
 
   @override
+  String peerPlatform = '';
+
+  @override
   Future<String> getLanPeers() async => '[]';
 
   @override

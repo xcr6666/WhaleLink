@@ -148,9 +148,7 @@ void main() {
     expect(find.byType(RawImage), findsOneWidget);
     expect(find.text('123456782'), findsOneWidget);
 
-    // 手机端默认虚拟鼠标；切回直接触控再验证绝对坐标点击。
-    await tester.tap(find.text('虚拟鼠标'));
-    await tester.pump(const Duration(milliseconds: 100));
+    // 手机端默认触屏；直接验证绝对坐标点击。
     final rawCenter = tester.getCenter(find.byType(RawImage));
     await tester.tapAt(rawCenter);
     await tester.pump(const Duration(milliseconds: 120));
@@ -327,7 +325,7 @@ void main() {
 
     expect(find.text('更多'), findsOneWidget);
     expect(find.text('显示桌面'), findsOneWidget);
-    expect(find.text('虚拟鼠标'), findsOneWidget);
+    expect(find.text('触控'), findsOneWidget);
 
     await tester.tap(find.text('更多'));
     await tester.pump(const Duration(milliseconds: 450));

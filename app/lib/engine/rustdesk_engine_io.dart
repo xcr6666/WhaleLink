@@ -75,6 +75,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   bool connectionDirect = false;
   @override
   String connectionStreamType = '';
+  @override
+  String peerPlatform = '';
   String _lastIdServer = '';
   String _lastPeerCode = '';
   @override
@@ -747,6 +749,7 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
     _emit(EngineEvent(name, evt, jsonEncode(evt)));
     switch (name) {
       case 'peer_info':
+        peerPlatform = evt['platform']?.toString() ?? '';
         try {
           final displaysRaw = evt['displays'];
           if (displaysRaw is String && displaysRaw.isNotEmpty) {

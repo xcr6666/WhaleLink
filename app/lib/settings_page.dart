@@ -311,7 +311,7 @@ class _SettingsPageState extends State<SettingsPage> {
               showLicensePage(
                 context: context,
                 applicationName: '鲸联 WhaleLink',
-                applicationVersion: '2.4.0',
+                applicationVersion: '2.4.1',
                 applicationLegalese: '基于 RustDesk 定制 · Copyright © 2026 WhaleLink Contributors · AGPL-3.0',
               );
             },
@@ -685,7 +685,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _card(
             icon: Icons.restart_alt_rounded,
             title: '默认与关于',
-            subtitle: '鲸联 WhaleLink 2.4.0 · 基于 RustDesk 定制',
+            subtitle: '鲸联 WhaleLink 2.4.1 · 基于 RustDesk 定制',
             child: Column(
               children: [
                 _outlineAction(

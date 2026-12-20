@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'engine/engine_api.dart';
 import 'mac_permissions.dart';
 import 'window_control.dart';
+import 'virtual_mouse_cursor.dart';
 import 'engine/settings_store.dart';
 import 'models.dart';
 import 'theme.dart';
@@ -75,6 +76,10 @@ class _SessionPageState extends State<SessionPage> {
   bool _singleTouchLongPress = false;
   Timer? _longPressTimer;
   bool _twoFingerGesture = false;
+  String _twoFingerMode = 'none'; // none / undecided / scroll / pinch / pan / three
+  bool _singleTouchDragging = false;
+  bool _threeFingerHandled = false;
+  Offset? _threeFingerStartCenter;
   Offset _twoFingerCenter = Offset.zero;
   double _twoFingerMoved = 0;
   Offset _twoFingerScrollAccum = Offset.zero;
@@ -123,8 +128,8 @@ class _SessionPageState extends State<SessionPage> {
     super.initState();
     _fullscreen = false;
     _barsVisible = true;
-    // 手机端默认开启虚拟鼠标（可见光标 + 触控板相对移动），底部按钮可切回直接触控。
-    _trackpadMode = _isMobilePlatform;
+    // 手机端默认直接触屏操作；需要相对移动/可见光标时再手动切到「虚拟鼠标」。
+    _trackpadMode = false;
     _dropChannel.setMethodCallHandler(_onDropCall);
     widget.engine.addListener(_onEngineChanged);
     _eventSub = widget.engine.events.listen(_onEngineEvent);
@@ -1554,7 +1559,9 @@ class _SessionPageState extends State<SessionPage> {
           shape: BoxShape.circle,
           border: Border.all(color: _trackpadMode ? WLColors.blueLight : const Color(0xFF3A4252), width: 1.4),
         ),
-        child: Icon(_trackpadMode ? Icons.mouse_rounded : Icons.touch_app_rounded, size: 22, color: Colors.white),
+        child: _trackpadMode
+            ? const Center(child: VirtualMouseCursor(size: 30))
+            : const Icon(Icons.touch_app_rounded, size: 22, color: Colors.white),
       ),
     );
   }
@@ -1876,21 +1883,9 @@ class _SessionPageState extends State<SessionPage> {
               Positioned.fill(child: base),
               if (_isMobilePlatform && _trackpadMode)
                 Positioned(
-                  left: cur.dx - 13,
-                  top: cur.dy - 13,
-                  child: IgnorePointer(
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: const Color(0xCC1B2230),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: WLColors.blueLight, width: 1.5),
-                        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 6)],
-                      ),
-                      child: const Icon(Icons.mouse_rounded, size: 15, color: Colors.white),
-                    ),
-                  ),
+                  left: cur.dx - 4,
+                  top: cur.dy - 3,
+                  child: const VirtualMouseCursor(size: 36),
                 ),
               if (_pinStatusInfo || (_barsVisible && !_fullscreen))
                 Positioned(
@@ -1983,6 +1978,11 @@ class _SessionPageState extends State<SessionPage> {
       _singleTouchLast = ev.localPosition;
       _singleTouchMoved = false;
       _singleTouchLongPress = false;
+      _singleTouchDragging = false;
+      _twoFingerGesture = false;
+      _twoFingerMode = 'none';
+      _threeFingerHandled = false;
+      _threeFingerStartCenter = null;
       _longPressTimer?.cancel();
       _longPressTimer = Timer(const Duration(milliseconds: 550), () {
         if (!mounted || widget.watchOnly) return;
@@ -1998,7 +1998,9 @@ class _SessionPageState extends State<SessionPage> {
       if (!_trackpadMode) _sendMove(ev.localPosition, rect, scale, e);
     } else if (_touchPoints.length == 2) {
       _longPressTimer?.cancel();
+      _releaseTouchDrag(rect, scale, e);
       _twoFingerGesture = true;
+      _twoFingerMode = 'undecided';
       _twoFingerMoved = 0;
       _twoFingerScrollAccum = Offset.zero;
       _twoFingerCenter = _touchCenter();
@@ -2006,44 +2008,87 @@ class _SessionPageState extends State<SessionPage> {
       _pinchStartZoom = _zoom;
       _pinchStartPan = _pan;
       _pinchStartCenter = _twoFingerCenter;
+      _threeFingerHandled = false;
+      _threeFingerStartCenter = null;
+    } else if (_touchPoints.length == 3) {
+      _longPressTimer?.cancel();
+      _releaseTouchDrag(rect, scale, e);
+      _twoFingerGesture = true;
+      _twoFingerMode = 'three';
+      _twoFingerMoved = 999;
+      _threeFingerHandled = false;
+      _threeFingerStartCenter = _touchCenter();
     }
+  }
+
+  void _releaseTouchDrag(Rect rect, double scale, RustDeskEngineBase e) {
+    if (!_singleTouchDragging) return;
+    _singleTouchDragging = false;
+    final p = _mapPoint(_singleTouchLast ?? _singleTouchStart ?? rect.center, rect, scale, e);
+    unawaited(e.sendMouseButton('up', 'left', x: p.dx.round(), y: p.dy.round()));
   }
 
   void _handleTouchMove(PointerMoveEvent ev, Rect rect, double scale, RustDeskEngineBase e) {
     if (widget.watchOnly) return;
     if (!_touchPoints.containsKey(ev.pointer)) return;
     _touchPoints[ev.pointer] = ev.localPosition;
-    if (_touchPoints.length >= 2) {
+
+    if (_touchPoints.length >= 3) {
+      if (_twoFingerMode != 'three' || _threeFingerHandled) return;
+      final center = _touchCenter();
+      final start = _threeFingerStartCenter ?? center;
+      final delta = center - start;
+      if (delta.distance > 46) {
+        _threeFingerHandled = true;
+        _handleThreeFingerSwipe(delta, e);
+      }
+      return;
+    }
+
+    if (_touchPoints.length == 2) {
       final center = _touchCenter();
       final delta = center - _twoFingerCenter;
       _twoFingerCenter = center;
       _twoFingerMoved += delta.distance;
-      // 双指捏合缩放 + 放大后双指拖动平移视图。
       final dist = _twoFingerDistance();
-      if (_pinchStartDist > 0 && (dist / _pinchStartDist - 1).abs() > 0.035) {
-        final newZoom = (_pinchStartZoom * dist / _pinchStartDist).clamp(1.0, 5.0).toDouble();
+      final ratio = _pinchStartDist > 0 ? dist / _pinchStartDist : 1.0;
+
+      if (_twoFingerMode == 'undecided') {
+        if (_zoom > 1.01) {
+          _twoFingerMode = 'pan';
+        } else if ((ratio - 1.0).abs() > 0.16) {
+          // 只有明显张合才进入捏合缩放，避免双指上下滑动时轻微距离变化误触发缩放。
+          _twoFingerMode = 'pinch';
+        } else if ((center - _pinchStartCenter).distance > 8) {
+          // 双指平行滑动 → 远端滚轮（Mac 触控板 / Windows 滚轮）。
+          _twoFingerMode = 'scroll';
+        }
+      }
+
+      if (_twoFingerMode == 'pinch') {
+        final newZoom = (_pinchStartZoom * ratio).clamp(1.0, 5.0).toDouble();
         setState(() {
           _zoom = newZoom;
           _pan = newZoom > 1.01 ? _pinchStartPan + (center - _pinchStartCenter) : Offset.zero;
         });
         return;
       }
-      if (_zoom > 1.01) {
+      if (_twoFingerMode == 'pan') {
         setState(() {
           _pan = _pinchStartPan + (center - _pinchStartCenter);
         });
         return;
       }
-      _twoFingerScrollAccum += delta;
-      const threshold = 14.0;
-      if (_twoFingerScrollAccum.dy.abs() >= threshold || _twoFingerScrollAccum.dx.abs() >= threshold) {
-        final dx = (_twoFingerScrollAccum.dx / threshold).truncate();
-        final dy = (_twoFingerScrollAccum.dy / threshold).truncate();
-        _twoFingerScrollAccum = Offset(
-          _twoFingerScrollAccum.dx - dx * threshold,
-          _twoFingerScrollAccum.dy - dy * threshold,
-        );
-        if (dx != 0 || dy != 0) e.sendMouseWheel(dx, dy);
+      if (_twoFingerMode == 'scroll') {
+        _twoFingerScrollAccum += delta;
+        const threshold = 12.0;
+        final stepsX = (_twoFingerScrollAccum.dx / threshold).truncate();
+        final stepsY = (_twoFingerScrollAccum.dy / threshold).truncate();
+        if (stepsX != 0 || stepsY != 0) {
+          _twoFingerScrollAccum = Offset(_twoFingerScrollAccum.dx - stepsX * threshold, _twoFingerScrollAccum.dy - stepsY * threshold);
+          // 自然触屏方向：手指上滑 = 内容向上滚（滚轮向下为正）。
+          e.sendMouseWheel(-stepsX, -stepsY);
+        }
       }
     } else if (_touchPoints.length == 1 && _singleTouchId == ev.pointer) {
       final start = _singleTouchStart ?? ev.localPosition;
@@ -2058,18 +2103,27 @@ class _SessionPageState extends State<SessionPage> {
           // 放大后单指拖动平移画面（左右/上下都可以）。
           setState(() => _pan += delta);
         } else if (_trackpadMode) {
-          final dx = (delta.dx * 1.8).round();
-          final dy = (delta.dy * 1.8).round();
-          if (dx != 0 || dy != 0) e.sendMouseRelative(dx, dy);
-          final cur = _virtualCursor ?? Offset(rect.center.dx, rect.center.dy);
-          setState(() {
-            _virtualCursor = Offset(
-              (cur.dx + delta.dx).clamp(rect.left, rect.right),
-              (cur.dy + delta.dy).clamp(rect.top, rect.bottom),
-            );
-          });
-        } else {
-          _sendMove(ev.localPosition, rect, scale, e);
+          if (!_singleTouchLongPress) {
+            final dx = (delta.dx * 1.8).round();
+            final dy = (delta.dy * 1.8).round();
+            if (dx != 0 || dy != 0) e.sendMouseRelative(dx, dy);
+            final cur = _virtualCursor ?? Offset(rect.center.dx, rect.center.dy);
+            setState(() {
+              _virtualCursor = Offset(
+                (cur.dx + delta.dx).clamp(rect.left, rect.right),
+                (cur.dy + delta.dy).clamp(rect.top, rect.bottom),
+              );
+            });
+          }
+        } else if (!_singleTouchLongPress) {
+          // 触屏模式下单指拖动 = 按住左键拖拽（选择文本/拖窗口/拖滚动条）。
+          if (!_singleTouchDragging) {
+            _singleTouchDragging = true;
+            final p0 = _mapPoint(start, rect, scale, e);
+            _lastRemotePoint = p0;
+            unawaited(e.sendMouseButton('down', 'left', x: p0.dx.round(), y: p0.dy.round()));
+          }
+          _sendMove(ev.localPosition, rect, scale, e, buttons: 'left');
         }
       }
       _singleTouchLast = ev.localPosition;
@@ -2083,6 +2137,10 @@ class _SessionPageState extends State<SessionPage> {
     if (_touchPoints.isNotEmpty) {
       if (_touchPoints.length == 1) {
         _twoFingerGesture = false;
+        _twoFingerMode = 'none';
+        if (_singleTouchDragging) {
+          _releaseTouchDrag(rect, scale, e);
+        }
         _singleTouchId = _touchPoints.keys.first;
         _singleTouchStart = _touchPoints[_singleTouchId];
         _singleTouchLast = _singleTouchStart;
@@ -2092,17 +2150,33 @@ class _SessionPageState extends State<SessionPage> {
       return;
     }
     _longPressTimer?.cancel();
+    if (_singleTouchDragging) {
+      _releaseTouchDrag(rect, scale, e);
+      _singleTouchId = null;
+      _singleTouchMoved = false;
+      _singleTouchLongPress = false;
+      _singleTouchStart = null;
+      _singleTouchLast = null;
+      _twoFingerGesture = false;
+      _twoFingerMode = 'none';
+      return;
+    }
     if (_twoFingerGesture) {
-      final center = _twoFingerCenter;
-      if (_twoFingerMoved < 18) {
-        if (_trackpadMode) {
-          unawaited(_rawClick('right', e));
-        } else {
-          unawaited(_clickAt(center, rect, scale, e, button: 'right'));
+      if (_twoFingerMode != 'three') {
+        final center = _twoFingerCenter;
+        if (_twoFingerMoved < 18) {
+          if (_trackpadMode) {
+            unawaited(_rawClick('right', e));
+          } else {
+            unawaited(_clickAt(center, rect, scale, e, button: 'right'));
+          }
         }
       }
       _twoFingerGesture = false;
+      _twoFingerMode = 'none';
       _twoFingerScrollAccum = Offset.zero;
+      _threeFingerHandled = false;
+      _threeFingerStartCenter = null;
       _singleTouchId = null;
       return;
     }
@@ -2143,13 +2217,56 @@ class _SessionPageState extends State<SessionPage> {
 
   void _handleTouchCancel(RustDeskEngineBase e) {
     _longPressTimer?.cancel();
+    if (_singleTouchDragging) {
+      _singleTouchDragging = false;
+      unawaited(e.sendMouseButton('up', 'left'));
+    }
     _touchPoints.clear();
     _singleTouchId = null;
     _singleTouchMoved = false;
     _singleTouchLongPress = false;
     _twoFingerGesture = false;
+    _twoFingerMode = 'none';
     _twoFingerScrollAccum = Offset.zero;
+    _threeFingerHandled = false;
+    _threeFingerStartCenter = null;
     _handlePointerCancel(e);
+  }
+
+  void _handleThreeFingerSwipe(Offset delta, RustDeskEngineBase e) {
+    final platform = widget.engine.peerPlatform.toLowerCase();
+    final isMac = platform.contains('mac') || platform.contains('darwin') || platform.contains('osx');
+    final isWin = platform.contains('windows');
+    if (isMac) {
+      String? key;
+      if (delta.dy < -40) {
+        key = 'VK_UP'; // Mission Control
+      } else if (delta.dy > 40) {
+        key = 'VK_DOWN'; // App Exposé
+      } else if (delta.dx > 40) {
+        key = 'VK_LEFT'; // 上一个桌面
+      } else if (delta.dx < -40) {
+        key = 'VK_RIGHT'; // 下一个桌面
+      }
+      if (key != null) {
+        e.sendKey(key, down: true, press: true, ctrl: true);
+        e.sendKey(key, down: false, press: false, ctrl: true);
+      }
+    } else if (isWin) {
+      if (delta.dy > 40) {
+        // 三指下滑 → 显示桌面（Win+D）
+        e.sendKey('VK_D', down: true, press: true, command: true);
+        e.sendKey('VK_D', down: false, press: false, command: true);
+      } else if (delta.dy < -40) {
+        // 三指上滑 → 任务视图（Win+Tab）
+        e.sendKey('VK_TAB', down: true, press: true, command: true);
+        e.sendKey('VK_TAB', down: false, press: false, command: true);
+      } else if (delta.dx.abs() > 40) {
+        // 三指左右滑 → 切换窗口（Alt+Tab）
+        e.sendKey('VK_TAB', down: true, press: true, alt: true);
+        e.sendKey('VK_TAB', down: false, press: false, alt: true);
+      }
+    }
   }
 
   Future<void> _rawClick(String button, RustDeskEngineBase e) async {

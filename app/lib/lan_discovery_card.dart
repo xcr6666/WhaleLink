@@ -1,8 +1,10 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'models.dart';
 import 'theme.dart';
@@ -21,25 +23,49 @@ class _LanDiscoveryCardState extends State<LanDiscoveryCard> {
   List<Map<String, dynamic>> _peers = [];
   bool _scanning = false;
   Timer? _poll;
+  Timer? _retryTimer;
   int _tick = 0;
+
+  static const _lanChannel = MethodChannel('whalelink/lan');
 
   @override
   void initState() {
     super.initState();
+    _acquireMulticastLock();
     _scan();
+    // 手机首次扫描可能刚好在系统本地网络授权弹窗/ Wi-Fi 列表切换期间，5 秒后补扫一次。
+    _retryTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _peers.isEmpty && !_scanning) _scan();
+    });
     _poll = Timer.periodic(const Duration(seconds: 3), (_) async {
       _tick++;
       // 降低自动扫描频率，避免 UDP 广播扫描长期占用 CPU；用户仍可点「刷新」立即扫描。
-      if (_tick % 5 == 0 && !_scanning) {
-        unawaited(widget.state.engine.discoverLan());
+      if (_tick % 4 == 0 && !_scanning) {
+        unawaited(_backgroundScan());
       }
       await _load();
     });
   }
 
+  Future<void> _acquireMulticastLock() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _lanChannel.invokeMethod<bool>('acquireMulticastLock');
+    } catch (_) {}
+  }
+
+  Future<void> _backgroundScan() async {
+    await widget.state.engine.discoverLan();
+    await _load();
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
+    _retryTimer?.cancel();
+    if (Platform.isAndroid) {
+      unawaited(_lanChannel.invokeMethod<bool>('releaseMulticastLock').catchError((_) => false));
+    }
     super.dispose();
   }
 
@@ -57,9 +83,7 @@ class _LanDiscoveryCardState extends State<LanDiscoveryCard> {
       final decoded = jsonDecode(raw);
       if (decoded is List && mounted) {
         final list = decoded.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
-        if (list.length != _peers.length || (list.isNotEmpty && list.first['id'] != (_peers.isNotEmpty ? _peers.first['id'] : null))) {
-          setState(() => _peers = list);
-        } else if (mounted && _peers.isEmpty && list.isNotEmpty) {
+        if (jsonEncode(list) != jsonEncode(_peers)) {
           setState(() => _peers = list);
         }
       }
@@ -157,7 +181,7 @@ class _LanDiscoveryCardState extends State<LanDiscoveryCard> {
           if (_peers.isEmpty)
             const Padding(
               padding: EdgeInsets.only(top: 2, bottom: 2),
-              child: Text('正在扫描同局域网设备…请确保双方在同一 Wi-Fi/网线，且被控端已安装并运行鲸联。', style: TextStyle(fontSize: 11.5, height: 1.5, color: WLColors.textTertiary)),
+              child: Text('正在扫描同局域网设备…请确保手机与电脑在同一 Wi-Fi，电脑端已运行鲸联且防火墙放行 UDP 21119。\niPhone 若搜不到：设置→隐私与安全性→本地网络，允许「鲸联」；路由器需关闭 AP 隔离。仍搜不到可用「IP 直连」（电脑IP:21118）。', style: TextStyle(fontSize: 11.5, height: 1.5, color: WLColors.textTertiary)),
             )
           else
             for (final peer in _peers) _peerTile(peer),

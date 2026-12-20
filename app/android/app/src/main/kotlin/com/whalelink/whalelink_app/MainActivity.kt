@@ -1,12 +1,15 @@
 package com.whalelink.whalelink_app
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val storageChannel = "whalelink/storage"
+    private val lanChannel = "whalelink/lan"
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -31,5 +34,41 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, lanChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "acquireMulticastLock" -> {
+                        try {
+                            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                            val lock = wifi.createMulticastLock("whalelink_lan")
+                            lock.setReferenceCounted(false)
+                            lock.acquire()
+                            multicastLock = lock
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("lock_failed", e.message, null)
+                        }
+                    }
+                    "releaseMulticastLock" -> {
+                        try {
+                            multicastLock?.release()
+                            multicastLock = null
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("lock_failed", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onDestroy() {
+        try {
+            multicastLock?.release()
+        } catch (_: Exception) {
+        }
+        multicastLock = null
+        super.onDestroy()
     }
 }
