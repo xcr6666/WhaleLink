@@ -1,6 +1,6 @@
-# 鲸联 WhaleLink
+# WhaleLink/rustdesk
 
-基于 [RustDesk](https://rustdesk.com) 定制的跨平台远程控制客户端，使用 Flutter 构建界面、RustDesk 作为远程控制引擎。
+鲸联 WhaleLink — 基于 [RustDesk](https://rustdesk.com) 定制的跨平台远程控制客户端，使用 Flutter 构建界面、RustDesk 作为远程控制引擎。
 
 支持 **macOS / Windows / Android / iOS**：电脑端可以作为被控端与控制端，手机端作为控制端。
 
