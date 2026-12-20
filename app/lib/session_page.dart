@@ -97,6 +97,7 @@ class _SessionPageState extends State<SessionPage> {
   String _selectedResolution = 'follow';
   int _sessionSeconds = 0;
   int _currentFps = 0;
+  bool _appliedAutoFps = false;
   int _frameCounter = 0;
   Timer? _infoTimer;
   bool _barsVisible = true;
@@ -212,6 +213,15 @@ class _SessionPageState extends State<SessionPage> {
     if (!mounted) return;
     final e = widget.engine;
     if (e.connected) _frameCounter++;
+    if (e.connected && !_appliedAutoFps) {
+      _appliedAutoFps = true;
+      // RustDesk 默认 custom_fps=None 会被当成 30 上限；连接建立后主动请求高上限，由引擎自动按解码能力调节（跟随被控端）。
+      Future.microtask(() async {
+        try {
+          await e.setCustomFps(_fps == 0 ? 144 : _fps);
+        } catch (_) {}
+      });
+    }
     setState(() {});
     if (e.connected) {
       if (_barsVisible && _barsHideTimer == null) _scheduleBarsHide();
@@ -1246,7 +1256,7 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
-  String _fpsLabel(int fps) => fps == 0 ? '跟随被控端' : '$fps 帧';
+  String _fpsLabel(int fps) => fps == 0 ? '跟随被控端（自动）' : '$fps 帧';
 
   Future<void> _showControlPanel(RustDeskEngineBase e) async {
     if (!mounted) return;
@@ -1269,6 +1279,15 @@ class _SessionPageState extends State<SessionPage> {
           if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$err')));
         }
         refresh();
+      }
+
+      Future<void> applyQuality(String q, String label) async {
+        await apply(() async {
+          await e.setImageQuality(q);
+          // 切换画质时 RustDesk 会把帧率重置为 30，这里恢复当前帧率设置。
+          final target = _fps == 0 ? 144 : _fps;
+          if (target > 30) await e.setCustomFps(target);
+        }, okText: '画质已切换：$label');
       }
 
       Widget row({required IconData icon, required String title, String? subtitle, Widget? trailing, VoidCallback? onTap, Color? color}) {
@@ -1310,14 +1329,14 @@ class _SessionPageState extends State<SessionPage> {
       if (page == 'quality') {
         rows = [
           subHeader('画质'),
-          checkRow(icon: Icons.auto_awesome_rounded, title: '自动 / 均衡（推荐）', subtitle: '由引擎自动平衡画质与流畅度', selected: _quality == 'balanced', onTap: () { _quality = 'balanced'; apply(() => e.setImageQuality('balanced'), okText: '画质已切换：均衡'); }),
-          checkRow(icon: Icons.speed_rounded, title: '流畅（低画质）', subtitle: '降低画质，优先流畅度', selected: _quality == 'low', onTap: () { _quality = 'low'; apply(() => e.setImageQuality('low'), okText: '画质已切换：流畅'); }),
-          checkRow(icon: Icons.hd_rounded, title: '高清（高画质）', subtitle: '画面更清晰，占用更高带宽', selected: _quality == 'best', onTap: () { _quality = 'best'; apply(() => e.setImageQuality('best'), okText: '画质已切换：高清'); }),
+          checkRow(icon: Icons.auto_awesome_rounded, title: '自动 / 均衡（推荐）', subtitle: '由引擎自动平衡画质与流畅度', selected: _quality == 'balanced', onTap: () { _quality = 'balanced'; applyQuality('balanced', '均衡'); }),
+          checkRow(icon: Icons.speed_rounded, title: '流畅（低画质）', subtitle: '降低画质，优先流畅度', selected: _quality == 'low', onTap: () { _quality = 'low'; applyQuality('low', '流畅'); }),
+          checkRow(icon: Icons.hd_rounded, title: '高清（高画质）', subtitle: '画面更清晰，占用更高带宽', selected: _quality == 'best', onTap: () { _quality = 'best'; applyQuality('best', '高清'); }),
         ];
       } else if (page == 'fps') {
         rows = [
           subHeader('帧率'),
-          checkRow(icon: Icons.sync_rounded, title: '跟随被控端（默认）', subtitle: '使用被控端/引擎默认帧率', selected: _fps == 0, onTap: () { apply(() async { if (_fps != 0) await e.setCustomFps(0); }, okText: '帧率：跟随被控端'); _fps = 0; refresh(); }),
+          checkRow(icon: Icons.sync_rounded, title: '跟随被控端（自动）', subtitle: '按被控端与解码能力自动调节，最高 144 帧', selected: _fps == 0, onTap: () { apply(() async { await e.setCustomFps(144); }, okText: '帧率：跟随被控端（自动）'); _fps = 0; refresh(); }),
           for (final fps in [30, 60, 90, 144])
             checkRow(icon: Icons.slow_motion_video_rounded, title: '$fps 帧', selected: _fps == fps, onTap: () { apply(() => e.setCustomFps(fps), okText: '帧率已切换：$fps'); _fps = fps; refresh(); }),
         ];
