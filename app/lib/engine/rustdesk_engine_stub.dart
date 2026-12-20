@@ -168,6 +168,9 @@ class RustDeskEngineStub extends RustDeskEngineBase {
   Future<String> getControllingClients() async => '[]';
 
   @override
+  Future<int> measureLatency() async => 0;
+
+  @override
   Future<String> getLanPeers() async => '[]';
 
   @override

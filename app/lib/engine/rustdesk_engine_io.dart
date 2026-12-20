@@ -75,6 +75,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   bool connectionDirect = false;
   @override
   String connectionStreamType = '';
+  String _lastIdServer = '';
+  String _lastPeerCode = '';
   @override
   String? lastError;
   @override
@@ -246,6 +248,41 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
       return await bind.cmGetClientsState();
     } catch (e) {
       return '[]';
+    }
+  }
+
+  @override
+  Future<int> measureLatency() async {
+    // 优先测直连对端 TCP 端口；否则测 ID 服务器 TCP 连通耗时（近似网络 RTT/握手耗时）。
+    String host = '';
+    int port = 21116;
+    final code = _lastPeerCode.trim();
+    final ipMatch = RegExp(r'^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?$').firstMatch(code);
+    if (ipMatch != null) {
+      host = ipMatch.group(1)!;
+      port = int.tryParse(ipMatch.group(2) ?? '') ?? 21118;
+    } else {
+      final server = _lastIdServer.trim();
+      if (server.isNotEmpty) {
+        final idx = server.lastIndexOf(':');
+        if (idx > 0) {
+          host = server.substring(0, idx);
+          port = int.tryParse(server.substring(idx + 1)) ?? 21116;
+        } else {
+          host = server;
+          port = 21116;
+        }
+      }
+    }
+    if (host.isEmpty) return 0;
+    final sw = Stopwatch()..start();
+    try {
+      final sock = await Socket.connect(host, port, timeout: const Duration(seconds: 2));
+      sw.stop();
+      sock.destroy();
+      return sw.elapsedMilliseconds.clamp(1, 9999);
+    } catch (_) {
+      return -1;
     }
   }
 
@@ -570,6 +607,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
         }
       }
 
+      _lastIdServer = request.profile.idServer;
+      _lastPeerCode = request.code;
       final sessionId = _uuid.v4obj();
       final kind = request.kind;
       final addRes = bind.sessionAddSync(

@@ -95,6 +95,9 @@ class _SessionPageState extends State<SessionPage> {
   bool _screenshotBusy = false;
   bool _clipboardEnabled = true;
   bool _pinStatusInfo = false;
+  int _latencyMs = 0;
+  int _latencyTick = 0;
+  bool _measuringLatency = false;
   String _selectedResolution = 'follow';
   int _sessionSeconds = 0;
   int _currentFps = 0;
@@ -136,7 +139,11 @@ class _SessionPageState extends State<SessionPage> {
         if (widget.engine.connected) _sessionSeconds++;
         _currentFps = _frameCounter;
         _frameCounter = 0;
+        _latencyTick++;
       });
+      if (widget.engine.connected && _latencyTick % 4 == 0 && !_measuringLatency) {
+        _measureLatency();
+      }
     });
   }
 
@@ -1481,6 +1488,19 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
+  Future<void> _measureLatency() async {
+    if (_measuringLatency) return;
+    _measuringLatency = true;
+    try {
+      final ms = await widget.engine.measureLatency();
+      if (mounted) setState(() => _latencyMs = ms);
+    } catch (_) {
+      if (mounted) setState(() => _latencyMs = -1);
+    } finally {
+      _measuringLatency = false;
+    }
+  }
+
   String _fmtDuration(int sec) {
     final h = sec ~/ 3600;
     final m = (sec % 3600) ~/ 60;
@@ -1494,7 +1514,7 @@ class _SessionPageState extends State<SessionPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: const Color(0x3D161A22),
+          color: const Color(0x1F161A22),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
@@ -1502,7 +1522,7 @@ class _SessionPageState extends State<SessionPage> {
           children: [
             Icon(icon, size: icon == Icons.circle ? 7 : 12, color: iconColor ?? Colors.white70),
             const SizedBox(width: 4),
-            Text(text, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xB3FFFFFF))),
+            Text(text, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: Color(0x99FFFFFF))),
           ],
         ),
       ),
@@ -1881,7 +1901,7 @@ class _SessionPageState extends State<SessionPage> {
                     child: _sessionInfoPill(
                       icon: Icons.circle,
                       iconColor: const Color(0xCC22C55E),
-                      text: '已连接 ${_fmtDuration(_sessionSeconds)} · 信号良好 · $_currentFps FPS · $connLabel',
+                      text: '已连接 ${_fmtDuration(_sessionSeconds)} · $_currentFps FPS · 延迟 ${_latencyMs > 0 ? '${_latencyMs}ms' : (_latencyMs < 0 ? '>2s' : '--')} · $connLabel',
                     ),
                   ),
                 ),
