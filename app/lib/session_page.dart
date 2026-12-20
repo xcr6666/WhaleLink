@@ -90,7 +90,7 @@ class _SessionPageState extends State<SessionPage> {
   bool _fullscreen = false;
   bool _trackpadMode = false;
   Offset? _virtualCursor;
-  String _quality = 'best';
+  String _quality = 'balanced';
   int _fps = 0;
   bool _screenshotBusy = false;
   bool _clipboardEnabled = true;
@@ -220,7 +220,7 @@ class _SessionPageState extends State<SessionPage> {
         try {
           await e.setImageQuality(_quality);
           if (_quality == 'custom') await e.setCustomImageQuality(100);
-          await e.setCustomFps(_fps == 0 ? 144 : _fps);
+          await e.setCustomFps(_fps == 0 ? 60 : _fps);
         } catch (_) {}
       });
     }
@@ -1290,7 +1290,7 @@ class _SessionPageState extends State<SessionPage> {
           await e.setImageQuality(q);
           if (q == 'custom') await e.setCustomImageQuality(100);
           // 切换画质时 RustDesk 会把帧率重置为 30，这里恢复当前帧率设置。
-          final target = _fps == 0 ? 144 : _fps;
+          final target = _fps == 0 ? 60 : _fps;
           if (target > 30) await e.setCustomFps(target);
         }, okText: '画质已切换：$label');
       }
@@ -1334,15 +1334,15 @@ class _SessionPageState extends State<SessionPage> {
       if (page == 'quality') {
         rows = [
           subHeader('画质'),
-          checkRow(icon: Icons.auto_awesome_rounded, title: '自动 / 均衡（推荐）', subtitle: '由引擎自动平衡画质与流畅度', selected: _quality == 'balanced', onTap: () { _quality = 'balanced'; applyQuality('balanced', '均衡'); }),
+          checkRow(icon: Icons.auto_awesome_rounded, title: '自动 / 均衡（推荐）', subtitle: '由引擎自动平衡画质与流畅度（默认）', selected: _quality == 'balanced', onTap: () { _quality = 'balanced'; applyQuality('balanced', '均衡'); }),
           checkRow(icon: Icons.speed_rounded, title: '流畅（低画质）', subtitle: '降低画质，优先流畅度', selected: _quality == 'low', onTap: () { _quality = 'low'; applyQuality('low', '流畅'); }),
-          checkRow(icon: Icons.hd_rounded, title: '高清（高画质）', subtitle: '画面更清晰，占用更高带宽（默认）', selected: _quality == 'best', onTap: () { _quality = 'best'; applyQuality('best', '高清'); }),
+          checkRow(icon: Icons.hd_rounded, title: '高清（高画质）', subtitle: '画面更清晰，占用更高带宽与 CPU', selected: _quality == 'best', onTap: () { _quality = 'best'; applyQuality('best', '高清'); }),
           checkRow(icon: Icons.diamond_outlined, title: '原画（最高码率）', subtitle: '自定义最高画质/码率，适合高速网络', selected: _quality == 'custom', onTap: () { _quality = 'custom'; applyQuality('custom', '原画（最高码率）'); }),
         ];
       } else if (page == 'fps') {
         rows = [
           subHeader('帧率'),
-          checkRow(icon: Icons.sync_rounded, title: '跟随被控端（自动）', subtitle: '按被控端与解码能力自动调节，最高 144 帧', selected: _fps == 0, onTap: () { apply(() async { await e.setCustomFps(144); }, okText: '帧率：跟随被控端（自动）'); _fps = 0; refresh(); }),
+          checkRow(icon: Icons.sync_rounded, title: '跟随被控端（自动）', subtitle: '按被控端与解码能力自动调节，最高 60 帧（推荐）', selected: _fps == 0, onTap: () { apply(() async { await e.setCustomFps(144); }, okText: '帧率：跟随被控端（自动）'); _fps = 0; refresh(); }),
           for (final fps in [30, 60, 90, 144])
             checkRow(icon: Icons.slow_motion_video_rounded, title: '$fps 帧', selected: _fps == fps, onTap: () { apply(() => e.setCustomFps(fps), okText: '帧率已切换：$fps'); _fps = fps; refresh(); }),
         ];
