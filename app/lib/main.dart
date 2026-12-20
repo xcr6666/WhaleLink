@@ -12,6 +12,7 @@ import 'settings_page.dart';
 import 'device_detail_page.dart';
 import 'theme.dart';
 import 'whale_logo.dart';
+import 'lan_discovery_card.dart';
 
 void main(List<String> args) {
   LicenseRegistry.addLicense(() async* {
@@ -379,7 +380,9 @@ class _MobileDevicesPage extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+        LanDiscoveryCard(state: state),
+        const SizedBox(height: 16),
         if (devices.isEmpty)
           Container(
             width: double.infinity,
@@ -995,7 +998,7 @@ class _HomePageState extends State<HomePage> {
               },
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: WLColors.textPrimary),
               decoration: InputDecoration(
-                hintText: '输入远程设备代码 / 设备别名',
+                hintText: '输入设备代码 / IP（如 192.168.1.10:21118）',
                 fillColor: WLColors.field,
                 prefixIcon: const Icon(Icons.desktop_windows_outlined, size: 18, color: WLColors.textTertiary),
                 prefixIconConstraints: const BoxConstraints(minWidth: 42),

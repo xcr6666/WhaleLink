@@ -154,6 +154,15 @@ class RustDeskEngineStub extends RustDeskEngineBase {
   Future<void> setTrackpadSpeed(int speed) async {}
 
   @override
+  Future<void> discoverLan() async {}
+
+  @override
+  Future<String> getLanPeers() async => '[]';
+
+  @override
+  Future<void> setMainOption(String key, String value) async {}
+
+  @override
   Future<bool> setPermanentPassword(String password) async => true;
 
   @override

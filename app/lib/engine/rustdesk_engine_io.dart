@@ -222,6 +222,40 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   }
 
   @override
+  Future<void> discoverLan() async {
+    final bind = _bind;
+    if (bind == null) return;
+    try {
+      await bind.mainDiscover();
+    } catch (e) {
+      _log('discoverLan failed: $e');
+    }
+  }
+
+  @override
+  Future<String> getLanPeers() async {
+    final bind = _bind;
+    if (bind == null) return '[]';
+    try {
+      return await bind.mainGetLanPeers();
+    } catch (e) {
+      _log('getLanPeers failed: $e');
+      return '[]';
+    }
+  }
+
+  @override
+  Future<void> setMainOption(String key, String value) async {
+    final bind = _bind;
+    if (bind == null) return;
+    try {
+      await bind.mainSetOption(key: key, value: value);
+    } catch (e) {
+      _log('setMainOption $key failed: $e');
+    }
+  }
+
+  @override
   Future<bool> setPermanentPassword(String password) async {
     final bind = _bind;
     if (bind == null) return false;
@@ -322,6 +356,16 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
         }
       }
       await bind.mainInit(appDir: dirs.app, customClientConfig: '');
+      if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+        // 开启局域网发现与 IP 直连（RustDesk 原生能力）：局域网内可被发现/直连，外网仍走配置的服务器。
+        try {
+          await bind.mainSetOption(key: 'enable-lan-discovery', value: 'Y');
+          await bind.mainSetOption(key: 'direct-server', value: 'Y');
+          _log('LAN discovery + direct IP enabled');
+        } catch (e) {
+          _log('enable LAN discovery/direct IP failed: $e');
+        }
+      }
       final inFlutterTest = Platform.environment['FLUTTER_TEST'] == 'true';
       _log('embedded server decision flag=$startServerOnInit flutterTest=$inFlutterTest noServer=${Platform.environment['WHALELINK_NO_SERVER']} fn=${_startEmbeddedServer != null}');
       if (_startEmbeddedServer != null && startServerOnInit && !inFlutterTest && Platform.environment['WHALELINK_NO_SERVER'] != '1') {
