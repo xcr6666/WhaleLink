@@ -79,6 +79,8 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
   String peerPlatform = '';
   String _lastIdServer = '';
   String _lastPeerCode = '';
+  bool _lanFallbackTried = false;
+  EngineConnectRequest? _activeRequest;
   @override
   String? lastError;
   @override
@@ -582,6 +584,11 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
       return EngineResult.error(error ?? '引擎初始化失败');
     }
     final bind = _bind!;
+    final isDirectCode = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$').hasMatch(request.code.trim());
+    if (!isDirectCode) {
+      _lanFallbackTried = false;
+      _activeRequest = request;
+    }
     if (_sessionId != null) {
       await disconnect();
     }
@@ -629,6 +636,11 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
         loginMethod: '',
       );
       if (addRes.isNotEmpty) {
+        if (_isOfflineError(addRes) && _activeRequest != null) {
+          // 服务器把设备标记离线时返回 ok 并异步切局域网直连，避免首页直接报错退出。
+          unawaited(_tryLanFallback());
+          return const EngineResult.ok('服务器离线，尝试局域网直连…');
+        }
         status = '连接失败';
         lastError = addRes;
         sessionStatus = addRes;
@@ -828,6 +840,80 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
     }
   }
 
+  bool _isOfflineError(String? text) {
+    final t = (text ?? '').toLowerCase();
+    return t.contains('offline') || t.contains('离线');
+  }
+
+  String? _pickPeerIp(Map peer) {
+    final ipMac = peer['ip_mac'];
+    if (ipMac is! Map) return null;
+    for (final k in ipMac.keys) {
+      final ip = k.toString();
+      if (RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(ip) && !ip.startsWith('127.')) return ip;
+    }
+    return null;
+  }
+
+  Future<String?> _findPeerLanIp(String peerId) async {
+    final bind = _bind;
+    if (bind == null) return null;
+    Future<String?> lookup() async {
+      try {
+        final raw = await bind.mainGetLanPeers();
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final p in decoded) {
+            if (p is Map && p['id']?.toString() == peerId) {
+              final ip = _pickPeerIp(p);
+              if (ip != null) return ip;
+            }
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    var ip = await lookup();
+    if (ip != null) return ip;
+    try {
+      await bind.mainDiscover();
+    } catch (_) {}
+    ip = await lookup();
+    return ip;
+  }
+
+  Future<void> _tryLanFallback() async {
+    if (_lanFallbackTried) return;
+    final req = _activeRequest;
+    if (req == null) return;
+    if (req.forceRelay) return;
+    final code = req.code.trim();
+    if (RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$').hasMatch(code)) return;
+    _lanFallbackTried = true;
+    final ip = await _findPeerLanIp(code);
+    if (ip == null) return;
+    final directCode = '$ip:21118';
+    _log('ID connect offline for $code; fallback LAN direct $directCode');
+    sessionStatus = '服务器离线，正在尝试局域网直连 $directCode…';
+    lastError = null;
+    notifyListeners();
+    try {
+      await disconnect();
+    } catch (_) {}
+    final directReq = EngineConnectRequest(
+      code: directCode,
+      kind: req.kind,
+      profile: req.profile,
+      password: req.password,
+      watchOnly: req.watchOnly,
+      forceRelay: false,
+      options: req.options,
+    );
+    _activeRequest = directReq;
+    await connect(directReq);
+  }
+
   void _handleMsgBox(Map<String, dynamic> evt) {
     final type = evt['type']?.toString() ?? '';
     final title = evt['title']?.toString() ?? '';
@@ -846,6 +932,9 @@ class RustDeskNativeEngine extends RustDeskEngineBase {
       sessionStatus = lastError ?? '连接失败';
       if (title == 'Connection Error' || type == 'error') {
         status = '连接失败';
+      }
+      if (_isOfflineError(lastError) && !_lanFallbackTried) {
+        unawaited(_tryLanFallback());
       }
     } else if (title.isNotEmpty || text.isNotEmpty) {
       sessionStatus = [title, text].where((s) => s.isNotEmpty).join(' · ');
